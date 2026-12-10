@@ -58,12 +58,14 @@ run_and_log w echo "Auto-update launched on $(date '+%Y-%m-%d %H:%M:%S')"
 # Load current environment variables
 if [ -f .env.local ]; then
   set -a
-  source .env.local
+  # Strip CR characters, files edited on Windows may have CRLF line endings that would end up in the variable values
+  source <(tr -d '\r' < .env.local)
   set +a
   print_info "Environment variables loaded from .env.local."
 elif [ -f .env ]; then
   set -a
-  source .env
+  # Strip CR characters, files edited on Windows may have CRLF line endings that would end up in the variable values
+  source <(tr -d '\r' < .env)
   set +a
   print_info "Environment variables loaded from .env."
 else
