@@ -60,17 +60,17 @@ You also can use one of the official browser extensions allowing to add custom h
 ![PHP auto](/addons/documentation/images/docker_php_auto.png)
 
 
-#### Nginx (default)
+#### Nginx
 Nginx webserver.\
-Official build of Nginx based on `nginx:alpine` 🐳 [Docker official image page](https://hub.docker.com/_/nginx)
+Official build based on `nginx:latest` 🐳 [Docker official image page](https://hub.docker.com/_/nginx)
 
 > [!NOTE]
 > A self-signed certificate is included in the certs webserver conf directory allowing `HTTPS`.
 
 > [!NOTE]
-> `app.conf` file is included in the nginx conf directory to configure Nginx settings. [How To...](./addons/documentation/how_to.md#edit-configuration)
+> `app.conf` file is included in the nginx conf directory to configure Nginx settings. [How To...](./addons/documentation/how_to.md#edit-configuration-and-virtual-hosts)
 
-#### Apache
+#### Apache (default)
 Apache webserver.\
 Official build based on `httpd:latest` 🐳 [Docker official image page](https://hub.docker.com/_/httpd)
 
@@ -78,8 +78,8 @@ Official build based on `httpd:latest` 🐳 [Docker official image page](https:/
 > A self-signed certificate is included in the certs webserver conf directory allowing `HTTPS`.
 
 > [!NOTE]
-> `httpd.conf` file is included in the apache conf directory to configure Apache settings. [How To...](./addons/documentation/how_to.md#edit-configuration-1)\
-`httpd-vhosts.conf` file is included in the apache conf directory to configure virtual hosts. [How To...](./addons/documentation/how_to.md#edit-configuration-1)
+> `httpd.conf` file is included in the apache conf directory to configure Apache settings. [How To...](./addons/documentation/how_to.md#edit-configuration)\
+`httpd-vhosts.conf` file is included in the apache conf directory to configure virtual hosts. [How To...](./addons/documentation/how_to.md#edit-virtual-hosts)
 
 ### PHP FPM X.X
 While designed for web development, the PHP scripting language also provides general-purpose use.\
