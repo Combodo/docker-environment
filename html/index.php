@@ -663,11 +663,11 @@ if (isset($_GET['status'])) {
 				<div class="card health">
 					<div class="health-head">
 						<strong>Health</strong>
-						<span class="status is-checking" id="health-count">checking…</span>
+						<span class="status is-checking" id="health-count" aria-live="polite">checking…</span>
 					</div>
 					<ul class="services">
 						<?php foreach ($healthItems as $item): ?>
-							<li data-probe="<?= escape(implode(' ', $item['probes'])) ?>" data-hint="<?= escape($item['hint']) ?>"><span class="dot is-checking"></span><span class="name"><?= escape($item['label']) ?></span><span class="hint"><?= escape($item['hint']) ?></span></li>
+							<li data-probe="<?= escape(implode(' ', $item['probes'])) ?>" data-hint="<?= escape($item['hint']) ?>"><span class="dot is-checking"></span><span class="name"><?= escape($item['label']) ?></span><span class="sr-only status-text">checking</span><span class="hint"><?= escape($item['hint']) ?></span></li>
 						<?php endforeach; ?>
 					</ul>
 					<?php if (count($disabledServices) > 0): ?>
