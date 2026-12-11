@@ -284,7 +284,7 @@ $hasPhpInfo = is_file(__DIR__.DIRECTORY_SEPARATOR.'phpinfo.php');
 // Web servers, each port serves either the automatic mode or the PHP version it is named after (81 => PHP 8.1, "php81" container)
 $webServers = [];
 $phpContainerPorts = [];
-foreach (['APACHE' => ['Apache', 'apache'], 'NGINX' => ['Nginx', 'nginx']] as $envName => [$label, $containerHost]) {
+foreach (['APACHE' => ['Apache', 'apache'], 'NGINX' => ['nginx', 'nginx']] as $envName => [$label, $containerHost]) {
 	$enabled = is_service_enabled($envName);
 	$entries = [];
 	foreach (get_env_ports($envName.'_PORT_') as $containerPort => $hostPort) {
@@ -318,7 +318,7 @@ $enabledWebServers = array_values(array_filter($webServers, function (array $web
 	return $webServer['enabled'] && count($webServer['entries']) > 0;
 }));
 
-// Projects, with links for each entry point of the first web server (the current one by default)
+// Projects, with links for each entry point of the web server serving the page (the first enabled one otherwise)
 $projects = [];
 foreach (scandir(__DIR__) ?: [] as $entry) {
 	if ($entry[0] !== '.' && is_dir(__DIR__.DIRECTORY_SEPARATOR.$entry)) {
@@ -326,7 +326,13 @@ foreach (scandir(__DIR__) ?: [] as $entry) {
 	}
 }
 natcasesort($projects);
-$projectTabs = (count($enabledWebServers) > 0) ? $enabledWebServers[0]['entries'] : [];
+$projectsWebServer = (count($enabledWebServers) > 0) ? $enabledWebServers[0] : null;
+foreach ($enabledWebServers as $webServer) {
+	if (count(array_filter(array_column($webServer['entries'], 'is_current'))) > 0) {
+		$projectsWebServer = $webServer;
+	}
+}
+$projectTabs = ($projectsWebServer !== null) ? $projectsWebServer['entries'] : [];
 $currentTab = null;
 foreach ($projectTabs as $tab) {
 	if ($tab['is_current']) {
@@ -784,7 +790,7 @@ if (isset($_GET['status'])) {
 			<?php foreach ($enabledWebServers as $webServer): ?>
 				<section aria-labelledby="entries-<?= escape($webServer['container']) ?>-title">
 					<div class="section-head">
-						<h2 id="entries-<?= escape($webServer['container']) ?>-title">Web server entry points</h2>
+						<h2 id="entries-<?= escape($webServer['container']) ?>-title">Web server (<?= escape($webServer['label']) ?>) entry points</h2>
 						<p><?= escape($webServer['label']) ?><span data-probe="<?= escape($webServer['probe']) ?>" data-down-note hidden> (down)</span> · auto ports follow the X-PHP-Version header</p>
 					</div>
 					<div class="card table-card">
