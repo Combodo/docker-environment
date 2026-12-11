@@ -86,11 +86,21 @@ function is_service_enabled(string $name): bool
 	return get_env_value('ENABLE_'.$name, '0') === '1';
 }
 
+/**
+ * @param string $binding Port published by docker-compose.yml, with or without the host address it is bound to (e.g. "81", "127.0.0.1:81", "[::1]:81")
+ *
+ * @return int|null Host port, null if the binding isn't a single port (e.g. a range)
+ */
+function parse_port_binding(string $binding): ?int
+{
+	return (preg_match('/^(?:.*:)?(\d+)$/', $binding, $matches) === 1) ? (int) $matches[1] : null;
+}
+
 function get_env_port(string $name): ?int
 {
 	$value = get_env_value($name);
 
-	return ($value !== null && ctype_digit($value)) ? (int) $value : null;
+	return ($value !== null) ? parse_port_binding($value) : null;
 }
 
 /**
@@ -103,8 +113,9 @@ function get_env_ports(string $prefix): array
 {
 	$ports = [];
 	foreach (getenv() as $name => $value) {
-		if (preg_match('/^'.preg_quote(ENV_PREFIX.$prefix, '/').'(AUTO|\d+)$/', $name, $matches) === 1 && ctype_digit($value)) {
-			$ports[($matches[1] === 'AUTO') ? WEB_SERVER_AUTO_PORT : (int) $matches[1]] = (int) $value;
+		$hostPort = parse_port_binding($value);
+		if ($hostPort !== null && preg_match('/^'.preg_quote(ENV_PREFIX.$prefix, '/').'(AUTO|\d+)$/', $name, $matches) === 1) {
+			$ports[($matches[1] === 'AUTO') ? WEB_SERVER_AUTO_PORT : (int) $matches[1]] = $hostPort;
 		}
 	}
 
