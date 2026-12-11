@@ -4,3 +4,4 @@
 # Except for this file
 !.gitignore
 !phpinfo.php
+!index.php
