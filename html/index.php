@@ -129,26 +129,39 @@ function format_php_version(int $containerPort): string
 }
 
 /**
- * @return string "up", "down" or "off" (disabled, not probed)
+ * @param string $probe Service to probe, as "<container host>:<container port>"
+ *
+ * @return string "up" or "down"
  */
-function get_service_status(bool $enabled, string $containerHost, int $containerPort): string
+function probe_service(string $probe): string
 {
-	static $cache = [];
+	[$containerHost, $containerPort] = explode(':', $probe, 2);
+	$socket = @fsockopen($containerHost, (int) $containerPort, $errorCode, $errorMessage, PROBE_TIMEOUT_SECONDS);
+	if ($socket === false) {
+		return 'down';
+	}
+	fclose($socket);
 
-	if (!$enabled) {
-		return 'off';
+	return 'up';
+}
+
+/**
+ * Sends the status of a service as JSON, only for the services shown on the page
+ *
+ * @param mixed $probe Requested service, as "<container host>:<container port>"
+ * @param string[] $allowedProbes
+ */
+function serve_status($probe, array $allowedProbes): void
+{
+	if (!is_string($probe) || !in_array($probe, $allowedProbes, true)) {
+		http_response_code(404);
+
+		return;
 	}
 
-	$key = $containerHost.':'.$containerPort;
-	if (!isset($cache[$key])) {
-		$socket = @fsockopen($containerHost, $containerPort, $errorCode, $errorMessage, PROBE_TIMEOUT_SECONDS);
-		$cache[$key] = ($socket !== false) ? 'up' : 'down';
-		if ($socket !== false) {
-			fclose($socket);
-		}
-	}
-
-	return $cache[$key];
+	header('Content-Type: application/json');
+	header('Cache-Control: no-store');
+	echo json_encode(['status' => probe_service($probe)]);
 }
 
 function is_https_request(): bool
@@ -223,9 +236,20 @@ function render_icon(string $name, int $size = 20): string
 	return '<svg aria-hidden="true" width="'.$size.'" height="'.$size.'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'.$paths[$name].'</svg>';
 }
 
-function render_status(string $status): string
+/**
+ * @param string $probe Service whose status the page fetches after loading ("checking" until then)
+ */
+function render_status(string $probe): string
 {
-	return '<span class="status is-'.$status.'"><span class="dot is-'.$status.'"></span>'.$status.'</span>';
+	return '<span class="status is-checking" data-probe="'.escape($probe).'"><span class="dot is-checking"></span><span class="status-text">checking</span></span>';
+}
+
+/**
+ * @param string $probe Service whose status the page fetches after loading ("checking" until then)
+ */
+function render_dot(string $probe): string
+{
+	return '<span class="dot is-checking" role="img" aria-label="checking" title="checking" data-probe="'.escape($probe).'"></span>';
 }
 
 function render_copy_button(string $value): string
@@ -277,7 +301,7 @@ foreach (['APACHE' => ['Apache', 'apache'], 'NGINX' => ['Nginx', 'nginx']] as $e
 				: 'Links open with PHP '.format_php_version($containerPort),
 			'url' => build_url($requestHost, $hostPort, $isHttps),
 			'is_current' => ($hostPort === $requestPort) && ($isHttps === $requestHttps),
-			'php_status' => $isAuto ? null : get_service_status($enabled, 'php'.$containerPort, PHP_FPM_PORT),
+			'php_probe' => $isAuto ? null : 'php'.$containerPort.':'.PHP_FPM_PORT,
 		];
 	}
 	$webServers[] = [
@@ -285,7 +309,7 @@ foreach (['APACHE' => ['Apache', 'apache'], 'NGINX' => ['Nginx', 'nginx']] as $e
 		'container' => $containerHost,
 		'env' => 'ENABLE_'.$envName,
 		'enabled' => $enabled,
-		'status' => get_service_status($enabled, $containerHost, WEB_SERVER_AUTO_PORT),
+		'probe' => $containerHost.':'.WEB_SERVER_AUTO_PORT,
 		'entries' => $entries,
 	];
 }
@@ -330,11 +354,12 @@ foreach ([
 		'container' => $containerHost,
 		'env' => 'ENABLE_'.$envName,
 		'url' => ($hostPort !== null) ? build_url($requestHost, $hostPort) : null,
-		'status' => get_service_status(is_service_enabled($envName), $containerHost, $containerPort),
+		'enabled' => is_service_enabled($envName),
+		'probe' => $containerHost.':'.$containerPort,
 	];
 }
 $enabledTools = array_values(array_filter($tools, function (array $tool): bool {
-	return $tool['status'] !== 'off';
+	return $tool['enabled'];
 }));
 
 // Databases (always enabled)
@@ -345,54 +370,49 @@ foreach ([['MariaDB', 'MARIADB_PORT', 'mariadb'], ['MySQL', 'MYSQL_PORT', 'mysql
 		'container' => $containerHost,
 		'from_host' => $requestHost.':'.(get_env_port($portEnvName) ?? '?'),
 		'from_containers' => $containerHost.':'.DATABASE_PORT,
-		'status' => get_service_status(true, $containerHost, DATABASE_PORT),
+		'probe' => $containerHost.':'.DATABASE_PORT,
 	];
 }
 
-// Health of the enabled services, PHP-FPM containers being counted one by one
+// Health of the enabled services, PHP-FPM containers being probed one by one
 $healthItems = [];
 $disabledServices = [];
-$probes = [];
 foreach ($webServers as $webServer) {
 	if ($webServer['enabled']) {
-		$healthItems[] = ['label' => $webServer['label'], 'hint' => $webServer['container'], 'status' => $webServer['status']];
-		$probes[] = $webServer['status'];
+		$healthItems[] = ['label' => $webServer['label'], 'hint' => $webServer['container'], 'probes' => [$webServer['probe']]];
 	} else {
 		$disabledServices[] = ['label' => $webServer['label'], 'env' => $webServer['env']];
 	}
 }
 ksort($phpContainerPorts);
-$phpContainers = [];
-foreach (array_keys($phpContainerPorts) as $containerPort) {
-	$phpContainers['php'.$containerPort] = get_service_status(true, 'php'.$containerPort, PHP_FPM_PORT);
-	$probes[] = $phpContainers['php'.$containerPort];
-}
-if (count($phpContainers) > 0) {
-	$phpContainerNames = array_keys($phpContainers);
-	$downPhpContainerNames = array_keys(array_filter($phpContainers, function (string $status): bool {
-		return $status !== 'up';
-	}));
+$phpContainerNames = array_map(function (int $containerPort): string {
+	return 'php'.$containerPort;
+}, array_keys($phpContainerPorts));
+if (count($phpContainerNames) > 0) {
 	$healthItems[] = [
-		'label' => 'PHP-FPM ×'.count($phpContainers),
-		'hint' => (count($downPhpContainerNames) > 0)
-			? implode(', ', $downPhpContainerNames).' down'
-			: $phpContainerNames[0].((count($phpContainerNames) > 1) ? '…'.end($phpContainerNames) : ''),
-		'status' => (count($downPhpContainerNames) > 0) ? 'down' : 'up',
+		'label' => 'PHP-FPM ×'.count($phpContainerNames),
+		'hint' => $phpContainerNames[0].((count($phpContainerNames) > 1) ? '…'.end($phpContainerNames) : ''),
+		'probes' => array_map(function (string $phpContainerName): string {
+			return $phpContainerName.':'.PHP_FPM_PORT;
+		}, $phpContainerNames),
 	];
 }
 foreach ($databases as $database) {
-	$healthItems[] = ['label' => $database['label'], 'hint' => $database['container'], 'status' => $database['status']];
-	$probes[] = $database['status'];
+	$healthItems[] = ['label' => $database['label'], 'hint' => $database['container'], 'probes' => [$database['probe']]];
 }
 foreach ($tools as $tool) {
-	if ($tool['status'] === 'off') {
-		$disabledServices[] = ['label' => $tool['label'], 'env' => $tool['env']];
+	if ($tool['enabled']) {
+		$healthItems[] = ['label' => $tool['label'], 'hint' => $tool['container'], 'probes' => [$tool['probe']]];
 	} else {
-		$healthItems[] = ['label' => $tool['label'], 'hint' => $tool['container'], 'status' => $tool['status']];
-		$probes[] = $tool['status'];
+		$disabledServices[] = ['label' => $tool['label'], 'env' => $tool['env']];
 	}
 }
-$upCount = count(array_keys($probes, 'up', true));
+
+// Status of a service, fetched by the page for each one once displayed: a stopped service takes about 4 s to fail (name resolution)
+if (isset($_GET['status'])) {
+	serve_status($_GET['status'], array_merge(...array_column($healthItems, 'probes')));
+	exit;
+}
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -488,6 +508,9 @@ $upCount = count(array_keys($probes, 'up', true));
 		.status { display: inline-flex; align-items: center; gap: 6px; color: var(--up); font-size: 12px; font-weight: 600; white-space: nowrap; }
 		.status.is-down { color: var(--down); }
 		.status.is-off { color: var(--off); }
+		.dot.is-checking { background: var(--off); box-shadow: none; animation: checking 1.2s ease-in-out infinite; }
+		.status.is-checking { color: var(--muted); font-weight: 500; }
+		@keyframes checking { 50% { opacity: .3; } }
 
 		/* Info column */
 		.brand { display: flex; align-items: center; gap: 12px; }
@@ -568,6 +591,7 @@ $upCount = count(array_keys($probes, 'up', true));
 		@media (prefers-reduced-motion: reduce) {
 			a.card { transition: none; }
 			a.card:hover { transform: none; }
+			.dot.is-checking { animation: none; }
 		}
 	</style>
 	<style id="dark-theme" media="<?= escape(THEMES[$theme]['dark_media']) ?>">
@@ -638,11 +662,11 @@ $upCount = count(array_keys($probes, 'up', true));
 				<div class="card health">
 					<div class="health-head">
 						<strong>Health</strong>
-						<span class="status<?= ($upCount < count($probes)) ? ' is-down' : '' ?>"><?= $upCount ?>/<?= count($probes) ?> up</span>
+						<span class="status is-checking" id="health-count">checking…</span>
 					</div>
 					<ul class="services">
 						<?php foreach ($healthItems as $item): ?>
-							<li><span class="dot is-<?= escape($item['status']) ?>"></span><span class="name"><?= escape($item['label']) ?></span><span class="hint"><?= escape($item['hint']) ?></span></li>
+							<li data-probe="<?= escape(implode(' ', $item['probes'])) ?>" data-hint="<?= escape($item['hint']) ?>"><span class="dot is-checking"></span><span class="name"><?= escape($item['label']) ?></span><span class="hint"><?= escape($item['hint']) ?></span></li>
 						<?php endforeach; ?>
 					</ul>
 					<?php if (count($disabledServices) > 0): ?>
@@ -721,7 +745,7 @@ $upCount = count(array_keys($probes, 'up', true));
 							<a class="card tool" href="<?= escape($tool['url'] ?? '#') ?>">
 								<span class="icon icon-tools"><?= render_icon($tool['icon']) ?></span>
 								<span class="tool-text">
-									<span class="tool-head"><?= escape($tool['label']) ?> <?= render_status($tool['status']) ?></span>
+									<span class="tool-head"><?= escape($tool['label']) ?> <?= render_status($tool['probe']) ?></span>
 									<span class="tool-description"><?= escape($tool['description']) ?></span>
 									<?php if ($tool['url'] !== null): ?>
 										<span class="tool-url"><?= escape(rtrim(format_url($tool['url']), '/')) ?> ↗</span>
@@ -744,7 +768,7 @@ $upCount = count(array_keys($probes, 'up', true));
 							<div class="database-name">
 								<span class="icon icon-databases"><?= render_icon('database') ?></span>
 								<?= escape($database['label']) ?>
-								<span class="dot is-<?= escape($database['status']) ?>" title="<?= escape($database['status']) ?>"></span>
+								<?= render_dot($database['probe']) ?>
 							</div>
 							<div class="address"><span class="address-label">host</span><code><?= escape($database['from_host']) ?></code><?= render_copy_button($database['from_host']) ?></div>
 							<div class="address"><span class="address-label">container</span><code><?= escape($database['from_containers']) ?></code><?= render_copy_button($database['from_containers']) ?></div>
@@ -757,7 +781,7 @@ $upCount = count(array_keys($probes, 'up', true));
 				<section aria-labelledby="entries-<?= escape($webServer['container']) ?>-title">
 					<div class="section-head">
 						<h2 id="entries-<?= escape($webServer['container']) ?>-title">Web server entry points</h2>
-						<p><?= escape($webServer['label']) ?><?= ($webServer['status'] !== 'up') ? ' ('.escape($webServer['status']).')' : '' ?> · auto ports follow the X-PHP-Version header</p>
+						<p><?= escape($webServer['label']) ?><span data-probe="<?= escape($webServer['probe']) ?>" data-down-note hidden> (down)</span> · auto ports follow the X-PHP-Version header</p>
 					</div>
 					<div class="card table-card">
 						<table class="entries">
@@ -773,7 +797,7 @@ $upCount = count(array_keys($probes, 'up', true));
 									<tr<?= $entry['is_current'] ? ' class="is-current"' : '' ?>>
 										<th scope="row"><?= escape($entry['label']) ?><?php if ($entry['is_current']): ?><span class="here">you are here</span><?php endif; ?></th>
 										<td><a href="<?= escape($entry['url']) ?>"><?= escape(rtrim(format_url($entry['url']), '/')) ?></a></td>
-										<td><?= ($entry['php_status'] !== null) ? render_status($entry['php_status']) : '<span class="muted">Chosen by the header</span>' ?></td>
+										<td><?= ($entry['php_probe'] !== null) ? render_status($entry['php_probe']) : '<span class="muted">Chosen by the header</span>' ?></td>
 									</tr>
 								<?php endforeach; ?>
 							</tbody>
@@ -821,6 +845,89 @@ $upCount = count(array_keys($probes, 'up', true));
 					otherOption.setAttribute('aria-pressed', (otherOption === option) ? 'true' : 'false');
 				});
 			});
+		});
+
+		// Service statuses, fetched one by one once the page is displayed: a stopped service takes about 4 s to fail,
+		// so it would otherwise delay the whole page. Elements list their services in data-probe ("host:port", space-separated).
+		var statusElements = Array.prototype.slice.call(document.querySelectorAll('[data-probe]'));
+		var healthItems = Array.prototype.slice.call(document.querySelectorAll('.health li[data-probe]'));
+		var healthCount = document.getElementById('health-count');
+		var statuses = {};
+
+		function getProbes(elements) {
+			var probes = [];
+			elements.forEach(function (element) {
+				element.dataset.probe.split(' ').forEach(function (probe) {
+					if (probes.indexOf(probe) === -1) {
+						probes.push(probe);
+					}
+				});
+			});
+
+			return probes;
+		}
+
+		// "down" as soon as one of the services is down, "up" once they all are
+		function getStatus(probes) {
+			if (probes.some(function (probe) { return statuses[probe] === 'down'; })) {
+				return 'down';
+			}
+
+			return probes.every(function (probe) { return statuses[probe] === 'up'; }) ? 'up' : 'checking';
+		}
+
+		function setStatusClass(element, status) {
+			element.classList.remove('is-checking', 'is-up', 'is-down');
+			element.classList.add('is-' + status);
+		}
+
+		function renderStatuses() {
+			statusElements.forEach(function (element) {
+				var probes = getProbes([element]);
+				var status = getStatus(probes);
+				setStatusClass(element, status);
+				Array.prototype.slice.call(element.querySelectorAll('.dot')).forEach(function (dot) {
+					setStatusClass(dot, status);
+				});
+				var text = element.querySelector('.status-text');
+				if (text !== null) {
+					text.textContent = status;
+				}
+				if (element.getAttribute('role') === 'img') {
+					element.title = status;
+					element.setAttribute('aria-label', status);
+				}
+				if (element.hasAttribute('data-down-note')) {
+					element.hidden = (status !== 'down');
+				}
+				if (element.dataset.hint !== undefined) {
+					var downNames = probes.filter(function (probe) { return statuses[probe] === 'down'; }).map(function (probe) { return probe.split(':')[0]; });
+					element.querySelector('.hint').textContent = (downNames.length > 0) ? downNames.join(', ') + ' down' : element.dataset.hint;
+				}
+			});
+
+			if (healthCount !== null) {
+				var healthProbes = getProbes(healthItems);
+				var upCount = healthProbes.filter(function (probe) { return statuses[probe] === 'up'; }).length;
+				var status = getStatus(healthProbes);
+				var isChecking = healthProbes.some(function (probe) { return statuses[probe] === undefined; });
+				setStatusClass(healthCount, isChecking ? 'checking' : status);
+				healthCount.textContent = isChecking ? 'checking…' : upCount + '/' + healthProbes.length + ' up';
+			}
+		}
+
+		getProbes(statusElements).forEach(function (probe) {
+			fetch('?status=' + encodeURIComponent(probe), {cache: 'no-store'})
+				.then(function (response) {
+					return response.ok ? response.json() : {status: 'down'};
+				})
+				.catch(function () {
+					return {status: 'down'};
+				})
+				.then(function (result) {
+					statuses[probe] = (result.status === 'up') ? 'up' : 'down';
+					renderStatuses();
+				});
 		});
 
 		// Copy buttons, with a fallback when the clipboard API isn't available (non secure context, e.g. WSL IP)
