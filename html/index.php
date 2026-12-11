@@ -487,9 +487,10 @@ if (isset($_GET['status'])) {
 		section { display: flex; flex-direction: column; gap: 12px; }
 		.section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 16px; }
 		.section-head p { margin: 0; color: var(--muted); font-size: 14px; }
-		.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
-		.grid-fit { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-		.grid-databases { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+		/* Column minimums capped to the available width, so that a narrow screen or a high zoom doesn't scroll horizontally */
+		.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; }
+		.grid-fit { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+		.grid-databases { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
 
 		/* Glass cards */
 		.card { border: 1px solid var(--border); border-radius: 18px; background: var(--surface); box-shadow: inset 0 1px 0 var(--edge); -webkit-backdrop-filter: blur(20px) saturate(150%); backdrop-filter: blur(20px) saturate(150%); }
