@@ -228,6 +228,7 @@ function render_icon(string $name, int $size = 20): string
 		'database' => '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
 		'copy' => '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
 		'check' => '<path d="M5 12l5 5 9-10"/>',
+		'cross' => '<path d="M6 6l12 12M18 6L6 18"/>',
 		'monitor' => '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
 		'sun' => '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
 		'moon' => '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
@@ -574,6 +575,8 @@ if (isset($_GET['status'])) {
 		.copy { display: flex; align-items: center; justify-content: center; width: 40px; height: 34px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); color: var(--text); cursor: pointer; }
 		.copy:hover { border-color: var(--hover-ring); }
 		.copy.is-copied { color: var(--up); }
+		.copy.is-failed { border-color: var(--down); color: var(--down); }
+		.toast { position: fixed; bottom: 24px; left: 50%; z-index: 10; max-width: calc(100% - 32px); margin: 0; padding: 10px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--text); font-size: 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .18); transform: translateX(-50%); }
 
 		/* Entry points */
 		.table-card { overflow-x: auto; }
@@ -811,7 +814,9 @@ if (isset($_GET['status'])) {
 </div>
 
 <p class="sr-only" aria-live="polite" id="copy-feedback"></p>
+<p class="toast" role="alert" id="copy-error" hidden></p>
 <template id="icon-check"><?= render_icon('check', 16) ?></template>
+<template id="icon-cross"><?= render_icon('cross', 16) ?></template>
 <script>
 	(function () {
 		// Project links follow the selected entry point (PHP version)
@@ -952,18 +957,48 @@ if (isset($_GET['status'])) {
 		}
 
 		var checkIcon = document.getElementById('icon-check').innerHTML;
+		var crossIcon = document.getElementById('icon-cross').innerHTML;
 		var copyFeedback = document.getElementById('copy-feedback');
+		var copyError = document.getElementById('copy-error');
+		var copyErrorTimeout = null;
+
+		function showCopyError(message) {
+			clearTimeout(copyErrorTimeout);
+			copyError.hidden = false;
+			copyError.textContent = message;
+			copyErrorTimeout = setTimeout(function () {
+				copyError.hidden = true;
+			}, 5000);
+		}
+
 		Array.prototype.slice.call(document.querySelectorAll('.copy[data-copy]')).forEach(function (button) {
 			var copyIcon = button.innerHTML;
+			var resetTimeout = null;
+
+			// Shows the result on the button for a moment
+			function showResult(className, icon) {
+				clearTimeout(resetTimeout);
+				button.classList.remove('is-copied', 'is-failed');
+				button.classList.add(className);
+				button.innerHTML = icon;
+				resetTimeout = setTimeout(function () {
+					button.classList.remove(className);
+					button.innerHTML = copyIcon;
+				}, 1500);
+			}
+
 			button.addEventListener('click', function () {
 				copyText(button.dataset.copy).then(function () {
-					button.classList.add('is-copied');
-					button.innerHTML = checkIcon;
+					showResult('is-copied', checkIcon);
 					copyFeedback.textContent = 'Copied ' + button.dataset.copy;
-					setTimeout(function () {
-						button.classList.remove('is-copied');
-						button.innerHTML = copyIcon;
-					}, 1500);
+				}, function () {
+					// Clipboard denied or unavailable: the address is selected so that it can be copied by hand
+					var range = document.createRange();
+					range.selectNodeContents(button.parentNode.querySelector('code'));
+					window.getSelection().removeAllRanges();
+					window.getSelection().addRange(range);
+					showResult('is-failed', crossIcon);
+					showCopyError('Couldn\'t copy ' + button.dataset.copy + ', it is selected: copy it with Ctrl+C (⌘C on macOS)');
 				});
 			});
 		});
