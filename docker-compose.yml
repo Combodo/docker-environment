@@ -14,12 +14,51 @@ x-php-build: &default-php-build
   args:
     <<: *default-php-build-args
 
+# Services configuration passed to PHP containers, used by the environment dashboard (html/index.php)
+# - Prefixed to avoid collisions with the applications' own environment variables
+# - Each variable is named after the .env one it carries (DOCKER_ENV_<.env variable>)
+x-dashboard-env: &dashboard-env
+  DOCKER_ENV_ENABLE_APACHE: ${ENABLE_APACHE:-0}
+  DOCKER_ENV_ENABLE_NGINX: ${ENABLE_NGINX:-0}
+  DOCKER_ENV_ENABLE_ADMINER: ${ENABLE_ADMINER:-0}
+  DOCKER_ENV_ENABLE_MAILPIT: ${ENABLE_MAILPIT:-0}
+  DOCKER_ENV_ENABLE_SCRIPT_SERVER: ${ENABLE_SCRIPT_SERVER:-0}
+  DOCKER_ENV_ENABLE_KCACHE_GRIND: ${ENABLE_KCACHE_GRIND:-0}
+  DOCKER_ENV_ENABLE_WEB_SVN: ${ENABLE_WEB_SVN:-0}
+  DOCKER_ENV_APACHE_PORT_AUTO: ${APACHE_PORT_AUTO:-88}
+  DOCKER_ENV_APACHE_PORT_443: ${APACHE_PORT_443:-443}
+  DOCKER_ENV_APACHE_PORT_74: ${APACHE_PORT_74:-74}
+  DOCKER_ENV_APACHE_PORT_80: ${APACHE_PORT_80:-80}
+  DOCKER_ENV_APACHE_PORT_81: ${APACHE_PORT_81:-81}
+  DOCKER_ENV_APACHE_PORT_82: ${APACHE_PORT_82:-82}
+  DOCKER_ENV_APACHE_PORT_83: ${APACHE_PORT_83:-83}
+  DOCKER_ENV_APACHE_PORT_84: ${APACHE_PORT_84:-84}
+  DOCKER_ENV_APACHE_PORT_85: ${APACHE_PORT_85:-85}
+  DOCKER_ENV_NGINX_PORT_AUTO: ${NGINX_PORT_AUTO:-88}
+  DOCKER_ENV_NGINX_PORT_443: ${NGINX_PORT_443:-443}
+  DOCKER_ENV_NGINX_PORT_74: ${NGINX_PORT_74:-74}
+  DOCKER_ENV_NGINX_PORT_80: ${NGINX_PORT_80:-80}
+  DOCKER_ENV_NGINX_PORT_81: ${NGINX_PORT_81:-81}
+  DOCKER_ENV_NGINX_PORT_82: ${NGINX_PORT_82:-82}
+  DOCKER_ENV_NGINX_PORT_83: ${NGINX_PORT_83:-83}
+  DOCKER_ENV_NGINX_PORT_84: ${NGINX_PORT_84:-84}
+  DOCKER_ENV_NGINX_PORT_85: ${NGINX_PORT_85:-85}
+  DOCKER_ENV_MARIADB_PORT: ${MARIADB_PORT:-3306}
+  DOCKER_ENV_MYSQL_PORT: ${MYSQL_PORT:-3307}
+  DOCKER_ENV_ADMINER_PORT: ${ADMINER_PORT:-8080}
+  DOCKER_ENV_MAILPIT_WEB_PORT: ${MAILPIT_WEB_PORT:-8025}
+  DOCKER_ENV_MAILPIT_SMTP_PORT: ${MAILPIT_SMTP_PORT:-1025}
+  DOCKER_ENV_SCRIPT_SERVER_PORT: ${SCRIPT_SERVER_PORT:-5000}
+  DOCKER_ENV_KCACHE_GRIND_WEB_PORT: ${KCACHE_GRIND_WEB_PORT:-8088}
+  DOCKER_ENV_WEB_SVN_PORT: ${WEB_SVN_PORT:-8086}
+
 # php template
 x-php: &default-php
   container_name: php
   user: ${UID:-1000}
   build:
     <<: *default-php-build
+  environment: *dashboard-env
   volumes:
     - ${CONF_FOLDER}/php/php.ini:/usr/local/etc/php/conf.d/php.ini
     - ${CONF_FOLDER}/php/xdebug.ini:/usr/local/etc/php/conf.d/xdebug.ini
@@ -29,6 +68,8 @@ x-php: &default-php
     - ${DATA_FOLDER}/php/coverage:${PHP_COVERAGE_OUTPUT_FOLDER}
     - ${DATA_FOLDER}/php/profile:${PHP_PROFILE_OUTPUT_FOLDER}
     - ${CONF_FOLDER}/certs/database:/etc/database/certs:ro
+    # Assets of the environment dashboard (html/index.php), such as its fonts so it works offline
+    - ./addons/dashboard:/opt/docker-environment/dashboard:ro
   restart: always
   networks:
     - default

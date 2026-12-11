@@ -97,6 +97,7 @@ Note that this file is used by both MariaDB and MySQL clients.\
 ### Add a new php version
   * Duplicate a php section in `docker-compose.yml` then run `docker compose up -d`.\
   * Bind a port in the web server then edit the server configuration to add a new virtual host.\
+  * Pass the new port to the environment dashboard (`html/index.php`) in the `x-dashboard-env` block of `docker-compose.yml`, so it lists it. Name the port after the PHP version (e.g. `86` for PHP 8.6), the dashboard deduces the version and the container (`php86`) from it.\
   * Add the new php version in the Chrome extension if using it.\
   * Add the new php version in the Script Server script that runs the CRON job (`build/default_configuration/script-server/conf/runners/itop_run_cron.json`).
 
@@ -140,6 +141,16 @@ index index.php index.html index.htm;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
     }
 }
+```
+
+Then pass the new port to the dashboard, each variable being named after the `.env` one it carries.
+
+```yaml
+x-dashboard-env: &dashboard-env
+  ...
+  DOCKER_ENV_APACHE_PORT_86: ${APACHE_PORT_86:-86}
+  ...
+  DOCKER_ENV_NGINX_PORT_86: ${NGINX_PORT_86:-86}
 ```
 
 > [!NOTE]

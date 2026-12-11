@@ -1,0 +1,216 @@
+# AGENTS.md
+
+Guidance for anyone, human or AI agent, who changes this repository. It explains what each feature of the environment is for and the requirements a change must keep, so that the "business" intent survives future work. Any change to a feature must update this file (see [Working rules](#working-rules)).
+
+Review guidelines derived from these requirements are in [REVIEW.md](REVIEW.md). User documentation is in [readme.md](readme.md) and [addons/documentation](addons/documentation).
+
+## Purpose and users
+
+This repository is a Docker environment to **develop and test iTop** (and other PHP web applications) locally, on any supported PHP version, with the services around it (web servers, databases, mail catcher, debugging tools...).
+
+- It is for **development and testing only, never production**. Several defaults are deliberately insecure for convenience (see [REVIEW.md](REVIEW.md#intentional-dev-only-choices)).
+- Its users are:
+  - **developers** (Combodo and community) working on iTop core and extensions, on Windows (WSL2) or Linux;
+  - **non-technical people** (POs, QAs) who need to open a project with a given PHP version or open a tool without knowing the configuration. The dashboard (`html/index.php`) exists for them.
+- Main use cases:
+  - run every project of `html/` with **any PHP version, at the same time**, without reconfiguring anything;
+  - test iTop against **MariaDB and MySQL**;
+  - catch and inspect **every email** the applications send;
+  - **debug, profile and measure coverage** with Xdebug;
+  - run common **iTop maintenance tasks** from a web UI (Script Server);
+  - **update** the environment without losing local settings and data.
+
+## Repository map
+
+| Path | Content | Versioned |
+|---|---|---|
+| `docker-compose.yml` | All services, PHP templates (`x-php`, `x-php-build`) and the variables passed to the dashboard (`x-dashboard-env`) | yes |
+| `.env` | Default configuration (ports, service enablement, folders, placeholder passwords) | yes |
+| `.env.local` | User's own configuration, a copy of `.env` they edit | **no** |
+| `build/` | Dockerfiles (`php`, `apache`, `nginx`, `script-server`) | yes |
+| `build/default_configuration/` | Default configuration of every service, copied to `conf/` | yes |
+| `conf/` | Live configuration mounted in the containers | **no** |
+| `data/` | Persistent data: databases, dumps, Mailpit, Xdebug outputs, Script Server scripts | partly (folder placeholders and Script Server scripts) |
+| `html/` | **The users' web applications** (iTop clones...), mounted in web servers and PHP containers | **no**, except `index.php` (dashboard) and `phpinfo.php` |
+| `addons/dashboard/` | Dashboard assets (fonts), mounted read-only at `/opt/docker-environment/dashboard` | yes |
+| `addons/chrome_extension/` | Browser extension (Chrome and Firefox) setting the `X-PHP-Version` header | yes |
+| `addons/documentation/` | User documentation (quick starts, how-to, troubleshooting...) | yes |
+| `addons/docker_scripts/` | Shortcut scripts (`up.sh`, `down.sh`...), to run from their own folder | yes |
+| `auto-update.sh` | Update procedure | yes |
+| `.github/workflows/` | Adds new issues and PRs to the Combodo project board | yes |
+
+## Configuration model
+
+These rules apply to every feature:
+
+- **`.env` holds the defaults, `.env.local` the user's values.** Containers are started with `docker compose --env-file .env.local up -d`. Never require users to edit `.env` or a tracked file.
+- **Every variable has a default in `docker-compose.yml`** (`${VAR:-default}`) and in `.env`, so that an older `.env.local` keeps working. `auto-update.sh` appends the variables missing from `.env.local`, taking their value from `.env`.
+- **Optional services are enabled with `ENABLE_*` flags** (`0` or `1`), used as `deploy.replicas`. PHP containers, MariaDB and MySQL always run.
+- **Host ports are configurable** (`*_PORT*` variables) because they may already be used on the host. A value can be a port (`81`) or an address and a port (`127.0.0.1:81`).
+- **`conf/` is a copy of `build/default_configuration/`, overwritten at every update** (`cp -R` in `auto-update.sh`). A change meant for everyone goes in `build/default_configuration/`; a change made only in `conf/` is lost on the next update.
+- **`data/` must survive updates and container rebuilds** (databases, mails, dumps, profiles).
+- **Files created by containers belong to the host user**: images remap `www-data` / `nginx` to `UID` / `GID` (default 1000).
+- **Line endings**: `.sh` files are LF (`.gitattributes`), and `.env` files edited on Windows may be CRLF, so scripts reading them strip `\r`.
+
+## Features and their requirements
+
+### PHP-FPM containers
+
+**Purpose:** run the applications with every PHP version supported by iTop, side by side.
+
+- One service per version: `php74`, `php80` to `php85` (container names `php7.4`, `php8.0`...), built from `build/php` with the version's official `php:X.Y-fpm` image and a compatible Xdebug version.
+- Each container has: the extensions iTop needs (`gd`, `apcu`, `imap`, `mysqli`, `soap`, `zip`, `ldap`), Xdebug, Composer 2, `graphviz`, a MariaDB client and `msmtp`.
+- Settings come from `conf/php/php.ini`, `xdebug.ini` and `client.cnf` (shared by all versions). Defaults favour development: all errors displayed, OPcache disabled, large limits.
+- They join the `default` and `shared` networks (`shared-network`), so other Compose projects can reach them.
+- Requirements:
+  - old versions must keep building after their Debian release is archived (`build/php` switches APT to `archive.debian.org`);
+  - the oldest supported version (currently 7.4) sets the minimum PHP syntax for the PHP code the environment ships in `html/` (dashboard, `phpinfo.php`).
+
+### Web servers and entry points
+
+**Purpose:** serve `html/` with a chosen PHP version, either by port or by request header.
+
+- **Apache** (enabled by default) and **nginx** are interchangeable. Both can run together only if their host ports differ (see `how_to.md`).
+- **One port per PHP version**, named after it: `74` → PHP 7.4, `80` → 8.0, ..., `85` → 8.5. The dashboard relies on this convention to deduce the version and the container (`86` → PHP 8.6 → `php86`).
+- **Automatic mode**: port `88` (HTTP) and `443` (HTTPS, self-signed certificate in `certs/webserver`) pick the PHP container from the `X-PHP-Version` header (`84` → `php84`).
+  - nginx falls back to `php82` without the header. It needs no `resolver`: the variable target matches the upstreams implicitly declared by the static `fastcgi_pass phpXX:9000` of each version block. Keep one static block per version, or add a `resolver`.
+  - Apache has no fallback: without the header it fails with `DNS lookup failure for: php` (documented in `troubleshooting.md`).
+- Requirements:
+  - a change to entry points must be made in **both** `apache/httpd-vhosts.conf` and `nginx/app.conf`;
+  - ports `88` and `443` are reserved for the automatic mode (a PHP 8.8 port would collide with `88`).
+
+### Browser extension
+
+**Purpose:** let anyone switch the PHP version of the automatic mode from the browser.
+
+- `addons/chrome_extension` (Manifest V3, Chrome and Firefox, unsigned) sets `X-PHP-Version` on every request matching a URL filter (default `localhost`), including fetches.
+- Requirement: its list of versions (`php_version_installed` in `background.js`) must follow the PHP containers.
+
+### Databases
+
+**Purpose:** test iTop against both supported engines, with persistent data.
+
+- **MariaDB** (host port `3306`) and **MySQL** (host port `3307`), both `3306` inside the network. Root password: `DB_ROOT_PASSWORD`.
+- Data in `data/mariadb` and `data/mysql`; dumps exchanged through `data/dbdump` (`/tmp/dbdump` in the containers).
+- TLS is available (certificates in `certs/database`, shared with PHP and Adminer) but `require_secure_transport` is `OFF` by default.
+- Requirement: never lose or reset database data on update or rebuild.
+
+### Mail
+
+**Purpose:** no email sent by an application ever reaches a real person by accident, and every email can be inspected.
+
+- **Mailpit** catches the emails (web UI `8025`, SMTP `1025`, stored in `data/mailpit`).
+- Applications can use SMTP (`mailpit:1025`) or PHP `mail()`: `sendmail_path` goes through `msmtp`, configured to deliver to Mailpit.
+- Emails to the recipients matching `MAILPIT_RELAY_MATCHING` (test mailboxes only) are also relayed automatically to a real SMTP server (`mailpit/smtp_relay.yml`, password `COMBODO_SMTP_TEST_PASSWORD`). Every other email stays in Mailpit.
+- Requirement: no email leaves Mailpit automatically, except to the recipients the user listed explicitly.
+
+### Debugging, profiling and coverage
+
+**Purpose:** debug and measure iTop from the IDE (PhpStorm, see `phpstorm.md`).
+
+- Xdebug runs in every PHP container in `debug,coverage,profile` modes, **started on trigger only** (so it doesn't slow normal requests), connecting to `host.docker.internal`.
+- Profiles go to `data/php/profile`, coverage to `data/php/coverage`.
+- **kCacheGrind** (optional, `8088`) opens the profiles from `data/php/profile` in a web UI.
+
+### Adminer
+
+**Purpose:** browse and edit both databases from a browser (optional, `8080`), over TLS (`plugins-enabled/enable-ssl.php`).
+
+### Script Server
+
+**Purpose:** run common iTop maintenance tasks from a web UI, without a terminal (optional, `8090` in `.env`).
+
+- Runners in `build/default_configuration/script-server/conf/runners`, scripts in `data/script-server/scripts`.
+- Scripts read `html/` read-only (`/host_html`) and execute commands in the PHP or web server containers through the Docker socket.
+- Current runners: run the iTop CRON with a chosen PHP version, unlock the iTop setup.
+- Requirements: scripts must find iTop instances by themselves (no path to type), offer only the PHP versions that exist, and stop what they started when the user clicks STOP.
+
+### WebSVN
+
+**Purpose:** browse an SVN repository from a browser (optional, `8086`, `WEB_SVN_*` variables).
+
+### Node.js
+
+**Purpose:** a `node` container (`NODE_DOCKER_VERSION`, default 24) working in `html/`, for the front-end tooling of the projects.
+
+### Dashboard (`html/index.php`)
+
+**Purpose:** a landing page at the root of every entry point that shows, **from the actual configuration**, how to reach everything: projects for each PHP version, tools, databases, entry points, and the health of each service. Its main audience is non-technical people.
+
+- It lives in `html/` **by design** (whitelisted in `html/.gitignore`), even though an update may overwrite a user's own `html/index.php`.
+- It reads only the `DOCKER_ENV_*` variables of the `x-dashboard-env` block, each named after the `.env` variable it carries.
+- Requirements:
+  - **single self-contained PHP file**, compatible with **PHP 7.4**, with no Composer dependency;
+  - **works offline**: no CDN or external request; assets (Geist fonts, SIL OFL) come from `addons/dashboard`, served by `index.php?font=`;
+  - **never receives a secret**: `DB_ROOT_PASSWORD`, `COMBODO_SMTP_TEST_PASSWORD` and the like must not be added to `x-dashboard-env`;
+  - **never waits on a service to display**: a stopped container takes about 4 s to fail (name resolution), so statuses are fetched by the browser, one request per service, through `?status=<host>:<port>`, which only accepts the services shown on the page;
+  - **reflects any configuration**: Apache, nginx or both (project tabs follow the server serving the page), custom ports including address bindings, access through `localhost` or another host (WSL IP), new PHP versions discovered from their port name;
+  - still lists the projects when the configuration isn't passed yet, with a notice explaining how to recreate the containers;
+  - light, dark and system themes; the choice is kept in a cookie (`docker_env_theme`) because cookies are shared by all ports of a host, unlike `localStorage`;
+  - laid out for a 16:9 screen: fits a 1920×1080 screen minus the browser bars (about 1920×940) without scrolling, and stays usable without horizontal scrolling down to 320 px;
+  - accessible: statuses are given in text, not only by color; copy buttons report failures;
+  - UI text in English; every value printed is escaped with `escape()`.
+
+### Update procedure (`auto-update.sh`)
+
+**Purpose:** bring any installation up to date in one command, whatever the way it was installed.
+
+- Works for **Git clones** (`git pull --rebase`, offering a hard reset if there are local changes) and **unzipped releases** (downloads the latest GitHub release and copies it with `rsync`).
+- Then adds new `.env` variables to `.env.local`, copies `build/default_configuration` to `conf/`, and optionally rebuilds and restarts the containers.
+- Requirements:
+  - never touch `.env.local` values or `data/`;
+  - ask before any destructive step, with a safe default;
+  - keep working from older versions (the how-to documents the upgrade path from before v0.3.0).
+
+### Documentation and helper scripts
+
+- User documentation is in English, in `readme.md` and `addons/documentation/*.md`, each page linking back to the readme.
+- A new service or setting must be described in the readme (purpose, image, default ports) and, if it needs steps, in `how_to.md`.
+
+## Checklists
+
+### Add a PHP version
+
+1. `docker-compose.yml`: a new `phpXY` service (container `phpX.Y`, image, Xdebug version compatible with it).
+2. Apache and nginx: publish port `XY` in their services, add a `XY` virtual host / server block in `build/default_configuration/apache/httpd-vhosts.conf` and `nginx/app.conf` (nginx needs it for the automatic mode too).
+3. `.env`: `APACHE_PORT_XY` and `NGINX_PORT_XY`.
+4. `x-dashboard-env`: `DOCKER_ENV_APACHE_PORT_XY` and `DOCKER_ENV_NGINX_PORT_XY`.
+5. Browser extension: `php_version_installed`.
+6. Script Server: the PHP version list of `itop_run_cron.json`.
+7. Documentation: readme ports, `how_to.md` if the procedure changed.
+
+### Add a service
+
+1. Service in `docker-compose.yml` with `deploy.replicas: ${ENABLE_X:-0}` if optional, configurable host ports with defaults, configuration in `build/default_configuration/` and data in `data/` if needed.
+2. `ENABLE_X` and its ports in `.env`.
+3. If users should reach it, pass its flag and port to the dashboard (`x-dashboard-env`) and list it in `html/index.php`.
+4. Document it in the readme.
+
+## Working rules
+
+- **Never modify the users' applications in `html/`**: only `html/index.php` and `html/phpinfo.php` belong to the environment.
+- **Never commit secrets**: `.env` contains placeholders only; `.env.local`, `conf/` and `data/` are not versioned.
+- **Keep existing installations working**: every change must work with an existing `.env.local` and `conf/`, after `./auto-update.sh`.
+- **Keep this file up to date**: a change that adds, removes or modifies a feature or a behavior updates the matching section of `AGENTS.md` (purpose, requirements, checklists) in the same pull request. It also updates [REVIEW.md](REVIEW.md) if it changes what a reviewer must check, a decision already made or a known gap. The next iterations, by humans or AI agents, rely on both files being accurate.
+- Commit messages start with a [gitmoji](https://gitmoji.dev) (`:sparkles:` feature, `:bug:` fix, `:memo:` documentation, `:hammer:` tooling...) or a Combodo ticket reference (`N°1234 - ...`).
+
+## How to check a change
+
+```bash
+# Configuration is valid
+docker compose --env-file .env.local config --quiet
+
+# Containers pick up the change (environment, volumes, images)
+docker compose --env-file .env.local up -d --build
+
+# PHP code shipped by the environment runs on the oldest and newest versions
+docker exec php7.4 php -l /var/www/html/index.php
+docker exec php8.5 php -l /var/www/html/index.php
+
+# Entry points answer, by port and in automatic mode
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:81/
+curl -s -o /dev/null -w "%{http_code}\n" -H "X-PHP-Version: 84" http://localhost:88/
+curl -sk -o /dev/null -w "%{http_code}\n" -H "X-PHP-Version: 84" https://localhost/
+```
+
+When a change touches the web servers, check it with Apache and with nginx. When it touches the dashboard, check it in a browser, in light and dark themes, at 1920×940 and at a narrow width.
