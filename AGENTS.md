@@ -137,7 +137,7 @@ These rules apply to every feature:
 
 #### Requirements shared by all scripts
 
-- **Users never type what the environment can find**: iTop instances come from a list built by a macro (`list_itop_instance_with_valid_cron.sh`); PHP versions are only the ones that exist.
+- **Users never type what the environment can find**: iTop instances come from a list built by a macro (`list_itop_instance_with_valid_cron.sh`); PHP versions come from the running PHP containers (`list_php_versions.sh`).
 - **STOP must stop everything**: a long-running script traps `SIGINT` / `SIGTERM` and stops what it started in other containers, otherwise it keeps running there.
 - **Clear errors for non-technical users**: `set -euo pipefail`, every failure explained in plain words and ending the script with a non-zero status. A failed step is **never reported as a success**, and a script doesn't carry on over a half-done step.
 - **Check prerequisites before changing anything**: files, containers and parameters are validated first, so a failure doesn't leave a half-modified instance.
@@ -154,7 +154,7 @@ These rules apply to every feature:
 - Parameters: iTop instance (list), authentication user and password (default `admin` / `admin`), PHP version, verbose.
 - Runs `webservices/cron.php` of the instance in the matching `phpX.Y` container, with `docker exec` called directly and each value passed as a single argument (a password may contain any character); the instance must have this file.
 - STOP kills the PHP process in the container (found with `pgrep` on the CRON path).
-- The PHP versions offered are the existing ones (see [Add a PHP version](#add-a-php-version)).
+- The PHP versions offered are those of the running `phpX.Y` containers, listed as `PHP X.Y` by the `list_php_versions.sh` macro: a new version appears by itself, without changing the runner. The script turns `PHP X.Y` into the container name, and only accepts this format, as it is always run from Script Server.
 
 #### Unlock setup (`itop_unlock_setup.sh`)
 
@@ -233,8 +233,7 @@ These rules apply to every feature:
 3. `.env`: `APACHE_PORT_XY` and `NGINX_PORT_XY`.
 4. `x-dashboard-env`: `DOCKER_ENV_APACHE_PORT_XY` and `DOCKER_ENV_NGINX_PORT_XY`.
 5. Browser extension: `php_version_installed`.
-6. Script Server: the PHP version list of `itop_run_cron.json`.
-7. Documentation: readme ports, `how_to.md` if the procedure changed.
+6. Documentation: readme ports, `how_to.md` if the procedure changed.
 
 ### Add a service
 

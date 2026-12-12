@@ -97,8 +97,7 @@ Note that this file is used by both MariaDB and MySQL clients.\
 ### Add a new php version
   * Duplicate a php section in `docker-compose.yml` then run `docker compose up -d`.\
   * Bind a port in the web server then edit the server configuration to add a new virtual host.\
-  * Add the new php version in the Chrome extension if using it.\
-  * Add the new php version in the Script Server script that runs the CRON job (`build/default_configuration/script-server/conf/runners/itop_run_cron.json`).
+  * Add the new php version in the Chrome extension if using it.
 
 ```yaml
   php85:

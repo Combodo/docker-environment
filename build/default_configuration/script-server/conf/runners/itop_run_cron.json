@@ -36,17 +36,11 @@
       "required": true,
       "param": "--php-version",
       "type": "list",
-      "values": ["74", "80", "81", "82", "83", "84", "85"],
-      "values_ui_mapping": {
-        "74": "PHP 7.4",
-        "80": "PHP 8.0",
-        "81": "PHP 8.1",
-        "82": "PHP 8.2",
-        "83": "PHP 8.3",
-        "84": "PHP 8.4",
-        "85": "PHP 8.5"
+      "values": {
+        "script": "scripts/macros/list_php_versions.sh",
+        "shell": true
       },
-      "default": "81"
+      "default": "PHP 8.1"
     },
     {
       "name": "Verbose",

@@ -125,8 +125,8 @@ ITOP_INSTANCE_REMOTE_ABS_PATH="/var/www/html/${ITOP_INSTANCE_REL_PATH}"
 # - Build absolute path to iTop CRON file (both local and remote)
 ITOP_CRON_LOCAL_ABS_PATH="${ITOP_INSTANCE_LOCAL_ABS_PATH}/webservices/cron.php"
 ITOP_CRON_REMOTE_ABS_PATH="${ITOP_INSTANCE_REMOTE_ABS_PATH}/webservices/cron.php"
-# - Convert PHP version to dotted format if needed (e.g. "81" => "8.1")
-PHP_VERSION_AS_DOTTED="${PHP_VERSION:0:1}.${PHP_VERSION:1:1}"
+# - Convert PHP version to dotted format (e.g. "PHP 8.1", as listed by the `list_php_versions.sh` macro, => "8.1")
+PHP_VERSION_AS_DOTTED="${PHP_VERSION#PHP }"
 # - Build PHP container name
 PHP_CONTAINER_NAME="php${PHP_VERSION_AS_DOTTED}"
 # - Convert verbose from boolean to integer (true => 1, false => 0)
