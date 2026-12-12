@@ -10,7 +10,7 @@ A change must not be merged if it:
 
 - **Commits a secret** or a real value: `.env` holds placeholders only; `.env.local`, `conf/` and `data/` content (except Script Server scripts) are never versioned.
 - **Passes a secret to the dashboard**: `x-dashboard-env` only carries flags and ports, never `DB_ROOT_PASSWORD`, `COMBODO_SMTP_TEST_PASSWORD`, `WEB_SVN_PASSWORD` or the like.
-- **Touches the users' applications**: in `html/`, only `index.php` and `phpinfo.php` belong to the environment.
+- **Touches the users' applications**: in `html/`, only `index.php` and `phpinfo.php` belong to the environment (the Script Server deploy runner is the one exception, and stays inside `html/`).
 - **Breaks an existing installation**, for example:
   - a new variable without a default in `docker-compose.yml` (`${VAR:-default}`) and in `.env`;
   - a renamed or removed variable still set in users' `.env.local`, without a fallback;
@@ -65,9 +65,18 @@ Most features are declared in several places. When a change touches one of them,
 
 ## Script Server
 
+Requirements are in [AGENTS.md](AGENTS.md#script-server). Scripts run with the Docker socket and, for the deploy runner, can delete files in `html/`: review them for what they can destroy.
+
 - Scripts find iTop instances themselves and only offer PHP versions that exist.
 - A long-running script traps `SIGINT` / `SIGTERM` and stops what it started in other containers when the user clicks STOP.
-- Scripts use `set -euo pipefail`, read `html/` through the read-only `/host_html` mount, and give clear error messages to non-technical users.
+- Scripts use `set -euo pipefail` and give clear error messages to non-technical users.
+- **A failure is never reported as a success**: check functions called in `if ! fn` or `fn || ...`, where `set -e` is disabled and only the last command's status counts (a final `shopt`, `echo`... hides a failed `rm`).
+- **Paths are confined**: any value used to build a path under `/host_html` is validated (relative, no `..`, no control character), canonicalized with `realpath -m` and must be a strict subfolder of `/host_html`; the local and remote paths derive from the validated value. A deletion helper refuses a target outside `/host_html`.
+- **No shell evaluation of values**: parameters and values read from a configuration file (database host or name...) never go through `bash -c`, `eval` or an unquoted expansion; `docker exec` is called directly with quoted arguments, and SQL identifiers are quoted.
+- **Prerequisites are checked first**: the containers and files needed are verified before the first change, not after files are replaced.
+- **Apache and nginx**: no hardcoded `apache` container; the script works when only nginx is enabled.
+- A runner and its script stay in sync (option names, PHP versions, defaults), and a script that is new or changed is committed even though `data/` is ignored (`git add -f` for a new file).
+- Test a deployment with: a new path, an existing instance, an existing Git clone, with and without file and database deletion, `.` / `../x` / a symbolic link as path, a branch with a special character, and only nginx enabled.
 
 ## Update procedure (`auto-update.sh`)
 
@@ -95,6 +104,8 @@ Settled, don't reopen them in a review:
 - **nginx automatic mode needs no `resolver`** (see [Web servers](#web-servers)).
 - **Dashboard statuses are fetched by the browser** rather than probed in parallel by PHP: simpler to maintain, and the page never waits.
 - **Dashboard theme is kept in a cookie**, not `localStorage`, so that it is shared by all the ports of a host.
+- **Script Server deploy runner writes in `html/`** (the mount is writable) and may delete a folder's contents when asked: it is deliberate, as long as the path stays confined to `/host_html`.
+- **Deploy runner only offers Combodo's branches** (`Combodo/iTop` on GitHub): forks and local branches are out of scope.
 
 ## Known gaps
 
@@ -105,4 +116,5 @@ Real issues, to fix in their own pull request. Don't block an unrelated change b
 - `WEB_SVN_PORT` is used by `docker-compose.yml` but missing from `.env`.
 - `itop_run_cron.json` doesn't offer PHP 8.5.
 - `itop_unlock_setup.sh` runs its command in the `apache` container, so it fails when only nginx is enabled.
+- `itop_run_cron.sh` and `itop_unlock_setup.sh` build their command in a string run through `bash -c`, and don't validate the instance path they receive (see the [shared script requirements](AGENTS.md#requirements-shared-by-all-scripts)).
 - The readme presents nginx as the default web server (Apache is) and its image as `nginx:alpine` (`build/nginx` uses `nginx:latest`).
