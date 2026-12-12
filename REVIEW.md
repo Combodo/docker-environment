@@ -4,6 +4,9 @@ Guidelines to review a change to this repository, human or AI reviewer. They der
 
 Remember the context: this is a **local development environment, never used in production**. Review for what breaks users' installations, leaks a secret or defeats a feature's purpose, not for production hardening (see [Intentional dev-only choices](#intentional-dev-only-choices)).
 
+> [!IMPORTANT]
+> **AI agents and reviewers: keep `AGENTS.md` and this file up to date.** A change that adds, removes or modifies a feature, a behavior, a requirement or a decision updates both files in the same change, without being asked (see [AGENTS.md](AGENTS.md#working-rules)). A mismatch found between these files and the code during a review is reported, and added to the [known gaps](#known-gaps) if the change doesn't fix it.
+
 ## Blocking issues
 
 A change must not be merged if it:
@@ -21,6 +24,7 @@ A change must not be merged if it:
 - **Lets emails leave Mailpit automatically** to recipients the user didn't list in `MAILPIT_RELAY_MATCHING`.
 - **Breaks PHP 7.4 compatibility** of the PHP code shipped in `html/`: no `match`, nullsafe operator `?->`, named arguments, union or `mixed` types, constructor promotion, enums, `readonly`, `never`, `str_contains()` / `str_starts_with()`... Check with `docker exec php7.4 php -l`.
 - **Makes the dashboard depend on the network** (CDN, web fonts, analytics) or on a slow service (see below).
+- **Leaves `AGENTS.md` or `REVIEW.md` out of date**: a feature, behavior, requirement or decision added, removed or changed by the pull request isn't reflected in them, a known gap it fixes is still listed, or a mismatch it reveals between these files and the code isn't added to the [known gaps](#known-gaps).
 
 ## Consistency checks
 

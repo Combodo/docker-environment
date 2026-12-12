@@ -4,6 +4,14 @@ Guidance for anyone, human or AI agent, who changes this repository. It explains
 
 Review guidelines derived from these requirements are in [REVIEW.md](REVIEW.md). User documentation is in [readme.md](readme.md) and [addons/documentation](addons/documentation).
 
+> [!IMPORTANT]
+> **AI agents: keep `AGENTS.md` and `REVIEW.md` up to date as you work, without being asked.**
+> - As soon as you add, remove or change a feature, a behavior, a requirement or a decision, update the matching sections of both files in the same change.
+> - When you find a mismatch between these files and the code, fix whichever is wrong, or add it to the [known gaps](REVIEW.md#known-gaps) of `REVIEW.md`.
+> - When you fix a known gap, remove it from the list.
+>
+> A change that leaves these files out of date is not finished.
+
 ## Purpose and users
 
 This repository is a Docker environment to **develop and test iTop** (and other PHP web applications) locally, on any supported PHP version, with the services around it (web servers, databases, mail catcher, debugging tools...).
@@ -238,7 +246,7 @@ These rules apply to every feature:
 - **Never modify the users' applications in `html/`**: only `html/index.php` and `html/phpinfo.php` belong to the environment. The single exception is the Script Server [deploy runner](#deploy-core-branch-itop_deploy_git_instancesh), which writes in the folder the user asked for, inside `html/`.
 - **Never commit secrets**: `.env` contains placeholders only; `.env.local`, `conf/` and `data/` are not versioned.
 - **Keep existing installations working**: every change must work with an existing `.env.local` and `conf/`, after `./auto-update.sh`.
-- **Keep this file up to date**: a change that adds, removes or modifies a feature or a behavior updates the matching section of `AGENTS.md` (purpose, requirements, checklists) in the same pull request. It also updates [REVIEW.md](REVIEW.md) if it changes what a reviewer must check, a decision already made or a known gap. The next iterations, by humans or AI agents, rely on both files being accurate.
+- **Keep this file up to date**: a change that adds, removes or modifies a feature or a behavior updates the matching section of `AGENTS.md` (purpose, requirements, checklists) in the same pull request. It also updates [REVIEW.md](REVIEW.md) if it changes what a reviewer must check, a decision already made or a known gap. A mismatch found between these files and the code is fixed or added to the [known gaps](REVIEW.md#known-gaps). The next iterations, by humans or AI agents, rely on both files being accurate: AI agents do it on their own, without being asked.
 - Commit messages start with a [gitmoji](https://gitmoji.dev) (`:sparkles:` feature, `:bug:` fix, `:memo:` documentation, `:hammer:` tooling...) or a Combodo ticket reference (`N°1234 - ...`).
 
 ## How to check a change
