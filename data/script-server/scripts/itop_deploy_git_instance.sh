@@ -59,10 +59,9 @@ clear_dir_contents() {
     print_error "Refusing to delete the contents of '${target_dir}', it is not a subfolder of the HTML folder."
     return 1
   fi
-  # Remove all contents, including dotfiles, without ever targeting '.' or '..'
-  shopt -s dotglob nullglob
-  rm -rf "${target_dir:?}/"*
-  shopt -u dotglob nullglob
+  # Remove all contents, including dotfiles, but not the folder itself
+  # Note: This is the last command so its exit status is the function one, as `set -e` is ignored when called from an `if`
+  find "${target_dir}" -mindepth 1 -delete
 }
 
 # Parse arguments (handle both --arg=value and --arg value syntax)
