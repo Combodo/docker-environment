@@ -120,10 +120,57 @@ These rules apply to every feature:
 
 **Purpose:** run common iTop maintenance tasks from a web UI, without a terminal (optional, `8090` in `.env`).
 
-- Runners in `build/default_configuration/script-server/conf/runners`, scripts in `data/script-server/scripts`.
-- Scripts read `html/` read-only (`/host_html`) and execute commands in the PHP or web server containers through the Docker socket.
-- Current runners: run the iTop CRON with a chosen PHP version, unlock the iTop setup.
-- Requirements: scripts must find iTop instances by themselves (no path to type), offer only the PHP versions that exist, and stop what they started when the user clicks STOP.
+- Runners (the form shown to the user) in `build/default_configuration/script-server/conf/runners`, scripts in `data/script-server/scripts`, lists of choices in `data/script-server/scripts/macros`. A runner and its script go together: the runner's `param` values are the script's options.
+- `html/` is mounted at `/host_html` in the Script Server container, and is `/var/www/html` in the PHP and web server containers: scripts convert between both paths.
+- Scripts read `html/` and execute commands in the PHP or web server containers through the Docker socket (`docker exec`). Only the deploy runner creates or deletes files in `html/`.
+- The Script Server image provides `git`, `sudo` and the Docker CLI (`build/script-server`).
+- Current runners: [run the iTop CRON](#run-cron-itop_run_cronsh), [unlock the iTop setup](#unlock-setup-itop_unlock_setupsh), [deploy an iTop core branch](#deploy-core-branch-itop_deploy_git_instancesh).
+
+#### Requirements shared by all scripts
+
+- **Users never type what the environment can find**: iTop instances come from a list built by a macro (`list_itop_instance_with_valid_cron.sh`); PHP versions are only the ones that exist.
+- **STOP must stop everything**: a long-running script traps `SIGINT` / `SIGTERM` and stops what it started in other containers, otherwise it keeps running there.
+- **Clear errors for non-technical users**: `set -euo pipefail`, every failure explained in plain words and ending the script with a non-zero status. A failed step is **never reported as a success**, and a script doesn't carry on over a half-done step.
+- **Check prerequisites before changing anything**: files, containers and parameters are validated first, so a failure doesn't leave a half-modified instance.
+- **Any path is confined to `/host_html`**: a path coming from the user is validated (no `..`, relative, no control character), canonicalized with `realpath -m` and must be a strict subfolder of `/host_html`; both container paths are derived from the validated value, never from the raw input.
+- **Values are never evaluated by a shell**: run `docker exec` directly with quoted arguments, never through `bash -c` on a string built from a parameter or a value read in a configuration file. Quote SQL identifiers.
+- **Work with whichever web server is enabled** (Apache, nginx or both): don't hardcode the `apache` container.
+- **Destructive actions ask for confirmation** and are opt-in parameters.
+- Command options accept both `--option value` and `--option=value`.
+
+#### Run CRON (`itop_run_cron.sh`)
+
+**Purpose:** run the CRON of an iTop instance (notifications, backups, background tasks) with a chosen PHP version, to test it without setting up a scheduled task.
+
+- Parameters: iTop instance (list), authentication user and password (default `admin` / `admin`), PHP version, verbose.
+- Runs `webservices/cron.php` of the instance in the matching `phpX.Y` container; the instance must have this file.
+- STOP kills the PHP process in the container (found with `pgrep` on the CRON path).
+- The PHP versions offered are the existing ones (see [Add a PHP version](#add-a-php-version)).
+
+#### Unlock setup (`itop_unlock_setup.sh`)
+
+**Purpose:** let a user run the iTop setup again, by making the `production` configuration file (`conf/production/config-itop.php`) writable, as iTop makes it read-only once installed.
+
+- Parameters: iTop instance (list).
+- Fails with a clear message if the configuration file doesn't exist.
+- The `chmod` runs in a web server container, so it must work with Apache only, nginx only or both.
+
+#### Deploy core branch (`itop_deploy_git_instance.sh`)
+
+**Purpose:** put a branch of the iTop core on disk, ready for the setup, without typing Git commands. It is the only script that writes in `html/` (see [Working rules](#working-rules)).
+
+- Parameters:
+  - **Core branch** (required): list of the branches of Combodo's `iTop` repository on GitHub; local and fork branches aren't offered.
+  - **Deployment path** (optional): relative to `html/`; by default `itop/core-branches/<branch>`.
+  - **Delete existing files**: removes everything in the deployment folder (configuration, extensions, customizations, backups) and starts from a fresh clone.
+  - **Delete existing database**: drops the database named in the instance's configuration file, after asking for the root password.
+- Only the iTop **core** files are deployed; extensions are left alone unless files are deleted.
+- The deployment folder is **confined to `/host_html`**, and can't be `/host_html` itself nor leave it, even with `..` or a symbolic link; any character is accepted otherwise (a branch name may hold `°`...).
+- Asks for confirmation before working in a non-empty folder, before deleting files and before dropping a database; refuses to delete outside `/host_html`.
+- The fresh clone is prepared in a temporary folder before the deployment folder is touched; a deletion that fails stops the deployment.
+- The deployed code is **always the exact Combodo branch**: an existing Git clone is updated by fetching from Combodo's URL (not from its own remotes) and forced to match it, so a fork remote, local commits and local changes to tracked files are discarded.
+- The database is dropped by running `docker exec` directly in the database container named in the configuration (`db_host`), with the database name quoted as an SQL identifier (names such as `itop-dev` are valid).
+- Ends by giving the files back to the web server user, in a web server container that is running (Apache **or** nginx, checked before replacing any file), by making the instance's `conf` writable, and by telling the user to run the setup (and its URL).
 
 ### WebSVN
 
@@ -188,7 +235,7 @@ These rules apply to every feature:
 
 ## Working rules
 
-- **Never modify the users' applications in `html/`**: only `html/index.php` and `html/phpinfo.php` belong to the environment.
+- **Never modify the users' applications in `html/`**: only `html/index.php` and `html/phpinfo.php` belong to the environment. The single exception is the Script Server [deploy runner](#deploy-core-branch-itop_deploy_git_instancesh), which writes in the folder the user asked for, inside `html/`.
 - **Never commit secrets**: `.env` contains placeholders only; `.env.local`, `conf/` and `data/` are not versioned.
 - **Keep existing installations working**: every change must work with an existing `.env.local` and `conf/`, after `./auto-update.sh`.
 - **Keep this file up to date**: a change that adds, removes or modifies a feature or a behavior updates the matching section of `AGENTS.md` (purpose, requirements, checklists) in the same pull request. It also updates [REVIEW.md](REVIEW.md) if it changes what a reviewer must check, a decision already made or a known gap. The next iterations, by humans or AI agents, rely on both files being accurate.
