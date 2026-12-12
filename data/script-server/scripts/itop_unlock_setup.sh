@@ -9,16 +9,8 @@ COLOR_ERROR='\033[0;31m'
 COLOR_WARNING='\033[1;33m'
 COLOR_INFO='\033[0;34m'
 
-# Script variables
-PHP_CONTAINER_NAME=""
-PHP_CRON_PID=""
-
 # Default parameters values
 ITOP_INSTANCE_REL_PATH=""
-ITOP_AUTH_USER=""
-ITOP_AUTH_PWD=""
-PHP_VERSION=""
-VERBOSE=false
 
 print_default() {
   echo -e "${COLOR_DEFAULT}$1${COLOR_DEFAULT}"
@@ -63,18 +55,17 @@ fi
 # Refine parameters
 # - Build absolute path to iTop instance on script-server container
 ITOP_INSTANCE_LOCAL_ABS_PATH="/host_html/${ITOP_INSTANCE_REL_PATH}"
-# - Build absolute path to iTop instance on webserver container
-#   Important: `/var/www/html/` is the webserver root path inside the `apache` Docker containers
+# - Build absolute path to iTop instance on PHP and webserver containers, only to display it as users know it
+#   Important: `/var/www/html/` is the webserver root path inside the PHP and webserver Docker containers
 ITOP_INSTANCE_REMOTE_ABS_PATH="/var/www/html/${ITOP_INSTANCE_REL_PATH}"
-# - Build absolute path to iTop CRON file (both local and remote)
+# - Build absolute path to iTop configuration file (both local and remote)
 ITOP_CONF_LOCAL_ABS_PATH="${ITOP_INSTANCE_LOCAL_ABS_PATH}/conf/production/config-itop.php"
 ITOP_CONF_REMOTE_ABS_PATH="${ITOP_INSTANCE_REMOTE_ABS_PATH}/conf/production/config-itop.php"
 
 # Display parameters before execution
 print_default "About to unlock iTop setup with the following parameters:"
-print_default "- iTop instance: ${ITOP_INSTANCE_REL_PATH} (=> ${ITOP_INSTANCE_REMOTE_ABS_PATH} in webserver container)"
+print_default "- iTop instance: ${ITOP_INSTANCE_REL_PATH} (=> ${ITOP_INSTANCE_REMOTE_ABS_PATH} in PHP and webserver containers)"
 print_default "- iTop environment: production"
-print_default "- Webserver container: apache"
 print_default ""
 
 # Check if config file exists locally to determine if it exists remotely
@@ -85,17 +76,14 @@ else
    print_default "iTop conf. file found: ${ITOP_CONF_REMOTE_ABS_PATH}"
 fi
 
-# Build command line
-CONFIG_COMMAND=$(cat <<EOF
-docker exec -i apache chmod +w "${ITOP_CONF_REMOTE_ABS_PATH}"
-EOF
-)
-
-# Launch CRON job
-print_default "Executing: ${CONFIG_COMMAND}"
+# Make the configuration file writable again for its owner (the host user, which is also the user of the PHP containers)
+# Note: Done directly in this container, which runs as root and has the HTML folder mounted writable, so it works whichever web server
+#       is enabled (Apache, nginx or both) and without any of them running
+print_default "Making iTop conf. file writable..."
+if ! chmod ug+w -- "${ITOP_CONF_LOCAL_ABS_PATH}"; then
+  print_error "Error while making the iTop conf. file writable (${ITOP_CONF_REMOTE_ABS_PATH}), the setup is still locked."
+  exit 1
+fi
 print_default ""
-
-# Run command synchronously to keep stdout
-bash -c "${CONFIG_COMMAND}"
 
 print_success "iTop setup unlocked successfully"

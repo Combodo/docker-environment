@@ -19,8 +19,7 @@ Known differences between the requirements described in [AGENTS.md](../../AGENTS
 ## Script Server
 
 - **`itop_run_cron.json` doesn't offer PHP 8.5.**
-- **`itop_unlock_setup.sh` runs its command in the `apache` container**, so it fails when only nginx is enabled.
-- **`itop_run_cron.sh` and `itop_unlock_setup.sh` build their command in a string run through `bash -c`**, and don't validate the instance path they receive (see the [shared script requirements](../../AGENTS.md#requirements-shared-by-all-scripts)). For example, a CRON password with a space or a `$` is mangled.
+- **`itop_run_cron.sh` builds its command in a string run through `bash -c`**, and doesn't validate the instance path it receives (see the [shared script requirements](../../AGENTS.md#requirements-shared-by-all-scripts)). For example, a CRON password with a space or a `$` is mangled.
 - **Instances deployed by the deploy runner at its default path aren't listed by the other runners**: `macros/list_itop_instance_with_valid_cron.sh` only finds instance folders at most 2 levels below `html/` (e.g. `itop/dev-develop`), while the deploy runner uses `itop/core-branches/<branch>` by default. The runner descriptions mention a "scan max depth" setting that doesn't exist.
 - **The deploy runner drops the database through `bash -c`**, with `db_host` used as container and client name (a value with a port or an IP fails) and the database name unquoted (a name such as `itop-dev` fails), after the files are replaced. Low priority, accepted as is for now.
 
