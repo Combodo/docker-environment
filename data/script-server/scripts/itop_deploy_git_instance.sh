@@ -9,6 +9,12 @@ COLOR_ERROR='\033[0;31m'
 COLOR_WARNING='\033[1;33m'
 COLOR_INFO='\033[0;34m'
 
+# HTML folder root paths
+# - On the script-server container
+HTML_FOLDER_LOCAL_ABS_PATH="/host_html"
+# - On the webserver container (`/var/www/html/` is the webserver root path inside the `apache` Docker containers)
+HTML_FOLDER_REMOTE_ABS_PATH="/var/www/html"
+
 # Script variables
 ITOP_CONFIG_FILE_ABS_PATH=""
 ITOP_DB_HOST=""
@@ -48,6 +54,11 @@ print_info() {
 
 clear_dir_contents() {
   local target_dir="$1"
+  # Never delete anything outside of the HTML folder, nor the HTML folder contents itself
+  if [[ -z "${target_dir}" || "${target_dir}" != "${HTML_FOLDER_LOCAL_ABS_PATH}/"* ]]; then
+    print_error "Refusing to delete the contents of '${target_dir}', it is not a subfolder of the HTML folder."
+    return 1
+  fi
   # Remove all contents, including dotfiles, without ever targeting '.' or '..'
   shopt -s dotglob nullglob
   rm -rf "${target_dir:?}/"*
@@ -99,11 +110,21 @@ fi
 if [[ -z "$ITOP_DEPLOYMENT_PATH" ]]; then
   ITOP_DEPLOYMENT_PATH="itop/core-branches/${ITOP_CORE_BRANCH}"
 fi
-# - Build absolute path to deployment path on script-server container
-ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH="/host_html/${ITOP_DEPLOYMENT_PATH}"
-# - Build absolute path to deployment path on webserver container
-#   Important: `/var/www/html/` is the webserver root path inside the `apache` Docker containers
-ITOP_DEPLOYMENT_FOLDER_REMOTE_ABS_PATH="/var/www/html/${ITOP_DEPLOYMENT_PATH}"
+# - Ensure the deployment path stays inside the HTML folder, as files may be deleted from it
+#   Raw value check: relative path, no parent folder reference, no control character (e.g. line break) nor backslash
+if [[ "${ITOP_DEPLOYMENT_PATH}" == /* || "/${ITOP_DEPLOYMENT_PATH}/" == *"/../"* || "${ITOP_DEPLOYMENT_PATH}" == *[[:cntrl:]\\]* ]]; then
+  print_error "Invalid deployment path '${ITOP_DEPLOYMENT_PATH}': it must be relative to the HTML folder, must not contain '..', control characters nor backslashes."
+  exit 1
+fi
+#   Canonical check: resolves symlinks and redundant segments, the result must be a strict subfolder of the HTML folder
+ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH=$(realpath -m -- "${HTML_FOLDER_LOCAL_ABS_PATH}/${ITOP_DEPLOYMENT_PATH}")
+if [[ "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" != "${HTML_FOLDER_LOCAL_ABS_PATH}/"* ]]; then
+  print_error "Invalid deployment path '${ITOP_DEPLOYMENT_PATH}': it must be a subfolder of the HTML folder, not the HTML folder itself nor something outside of it."
+  exit 1
+fi
+# - Use the canonical relative path from now on, both container paths derive from it
+ITOP_DEPLOYMENT_PATH="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH#"${HTML_FOLDER_LOCAL_ABS_PATH}/"}"
+ITOP_DEPLOYMENT_FOLDER_REMOTE_ABS_PATH="${HTML_FOLDER_REMOTE_ABS_PATH}/${ITOP_DEPLOYMENT_PATH}"
 # - Convert from boolean to integer (true => 1, false => 0)
 DELETE_EXISTING_FILES_AS_INT=$([[ "${DELETE_EXISTING_FILES}" == true ]] && echo 1 || echo 0)
 DELETE_EXISTING_DB_AS_INT=$([[ "${DELETE_EXISTING_DB}" == true ]] && echo 1 || echo 0)
