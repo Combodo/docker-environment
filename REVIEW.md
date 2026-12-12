@@ -117,4 +117,3 @@ Real issues, to fix in their own pull request. Don't block an unrelated change b
 - `itop_run_cron.json` doesn't offer PHP 8.5.
 - `itop_unlock_setup.sh` runs its command in the `apache` container, so it fails when only nginx is enabled.
 - `itop_run_cron.sh` and `itop_unlock_setup.sh` build their command in a string run through `bash -c`, and don't validate the instance path they receive (see the [shared script requirements](AGENTS.md#requirements-shared-by-all-scripts)).
-- The readme presents nginx as the default web server (Apache is) and its image as `nginx:alpine` (`build/nginx` uses `nginx:latest`).
