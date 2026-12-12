@@ -28,6 +28,8 @@ The environment is designed to be easy to set up and use, with all necessary com
 
 📓 [Troubleshooting](./addons/documentation/troubleshooting.md)
 
+📓 [Known Gaps](./addons/documentation/known_gaps.md)
+
 ## Docker containers
 
 Find below, a short description of containers available in the Docker environment.

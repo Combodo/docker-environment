@@ -5,9 +5,10 @@ Guidance for anyone, human or AI agent, who changes this repository. It explains
 Review guidelines derived from these requirements are in [REVIEW.md](REVIEW.md). User documentation is in [readme.md](readme.md) and [addons/documentation](addons/documentation).
 
 > [!IMPORTANT]
-> **AI agents: keep `AGENTS.md` and `REVIEW.md` up to date as you work, without being asked.**
-> - As soon as you add, remove or change a feature, a behavior, a requirement or a decision, update the matching sections of both files in the same change.
-> - When you find a mismatch between these files and the code, fix whichever is wrong, or add it to the [known gaps](REVIEW.md#known-gaps) of `REVIEW.md`.
+> **AI agents: keep `AGENTS.md`, `REVIEW.md` and the known gaps up to date as you work, without being asked.**
+> - Before changing a feature, read its [known gaps](addons/documentation/known_gaps.md).
+> - As soon as you add, remove or change a feature, a behavior, a requirement or a decision, update the matching sections of `AGENTS.md` and `REVIEW.md` in the same change.
+> - When you find a mismatch between these files and the code, fix whichever is wrong, or add it to the [known gaps](addons/documentation/known_gaps.md).
 > - When you fix a known gap, remove it from the list.
 >
 > A change that leaves these files out of date is not finished.
@@ -42,7 +43,7 @@ This repository is a Docker environment to **develop and test iTop** (and other 
 | `html/` | **The users' web applications** (iTop clones...), mounted in web servers and PHP containers | **no**, except `index.php` (dashboard) and `phpinfo.php` |
 | `addons/dashboard/` | Dashboard assets (fonts), mounted read-only at `/opt/docker-environment/dashboard` | yes |
 | `addons/chrome_extension/` | Browser extension (Chrome and Firefox) setting the `X-PHP-Version` header | yes |
-| `addons/documentation/` | User documentation (quick starts, how-to, troubleshooting...) | yes |
+| `addons/documentation/` | User documentation (quick starts, how-to, troubleshooting...) and the known gaps between requirements and code (`known_gaps.md`) | yes |
 | `addons/docker_scripts/` | Shortcut scripts (`up.sh`, `down.sh`...), to run from their own folder | yes |
 | `auto-update.sh` | Update procedure | yes |
 | `.github/workflows/` | Adds new issues and PRs to the Combodo project board | yes |
@@ -177,7 +178,7 @@ These rules apply to every feature:
 - Asks for confirmation before working in a non-empty folder, before deleting files and before dropping a database; refuses to delete outside `/host_html`.
 - The fresh clone is prepared in a temporary folder before the deployment folder is touched; a deletion that fails stops the deployment.
 - The deployed code is **always the exact Combodo branch**: an existing Git clone is updated by fetching from Combodo's URL (not from its own remotes) and forced to match it, so a fork remote, local commits and local changes to tracked files are discarded.
-- The database is dropped by running `docker exec` directly in the database container named in the configuration (`db_host`), with the database name quoted as an SQL identifier (names such as `itop-dev` are valid).
+- The database is dropped in the container named after `db_host` in the instance's configuration (`mariadb` or `mysql`), with the client of the same name, after the files are replaced. Its limitations are listed in the [known gaps](addons/documentation/known_gaps.md#script-server).
 - Everything it creates goes back to the owner of `/host_html` (the host user, which is also the user of the PHP and web server containers), with `chown` run directly in the Script Server container, so it works with Apache, nginx or both and needs no web server container: the parent folders it creates (e.g. `itop/core-branches`) right after creating them, the deployment folder at the end. Containers show this owner by its number (`1000`) or by their own name for it (`www-data`), the host by the user's name: it is the same user.
 - Ends by making the instance's `conf` writable and telling the user to run the setup (and its URL).
 
@@ -247,7 +248,7 @@ These rules apply to every feature:
 - **Never modify the users' applications in `html/`**: only `html/index.php` and `html/phpinfo.php` belong to the environment. The single exception is the Script Server [deploy runner](#deploy-core-branch-itop_deploy_git_instancesh), which writes in the folder the user asked for, inside `html/`.
 - **Never commit secrets**: `.env` contains placeholders only; `.env.local`, `conf/` and `data/` are not versioned.
 - **Keep existing installations working**: every change must work with an existing `.env.local` and `conf/`, after `./auto-update.sh`.
-- **Keep this file up to date**: a change that adds, removes or modifies a feature or a behavior updates the matching section of `AGENTS.md` (purpose, requirements, checklists) in the same pull request. It also updates [REVIEW.md](REVIEW.md) if it changes what a reviewer must check, a decision already made or a known gap. A mismatch found between these files and the code is fixed or added to the [known gaps](REVIEW.md#known-gaps). The next iterations, by humans or AI agents, rely on both files being accurate: AI agents do it on their own, without being asked.
+- **Keep this file up to date**: a change that adds, removes or modifies a feature or a behavior updates the matching section of `AGENTS.md` (purpose, requirements, checklists) in the same pull request. It also updates [REVIEW.md](REVIEW.md) if it changes what a reviewer must check, a decision already made or a known gap. A mismatch found between these files and the code is fixed or added to the [known gaps](addons/documentation/known_gaps.md), and a fixed gap is removed from it. The next iterations, by humans or AI agents, rely on both files being accurate: AI agents do it on their own, without being asked.
 - Commit messages start with a [gitmoji](https://gitmoji.dev) (`:sparkles:` feature, `:bug:` fix, `:memo:` documentation, `:hammer:` tooling...) or a Combodo ticket reference (`N°1234 - ...`).
 
 ## How to check a change

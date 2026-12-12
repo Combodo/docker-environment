@@ -5,7 +5,7 @@ Guidelines to review a change to this repository, human or AI reviewer. They der
 Remember the context: this is a **local development environment, never used in production**. Review for what breaks users' installations, leaks a secret or defeats a feature's purpose, not for production hardening (see [Intentional dev-only choices](#intentional-dev-only-choices)).
 
 > [!IMPORTANT]
-> **AI agents and reviewers: keep `AGENTS.md` and this file up to date.** A change that adds, removes or modifies a feature, a behavior, a requirement or a decision updates both files in the same change, without being asked (see [AGENTS.md](AGENTS.md#working-rules)). A mismatch found between these files and the code during a review is reported, and added to the [known gaps](#known-gaps) if the change doesn't fix it.
+> **AI agents and reviewers: keep `AGENTS.md`, this file and the known gaps up to date.** A change that adds, removes or modifies a feature, a behavior, a requirement or a decision updates both files in the same change, without being asked (see [AGENTS.md](AGENTS.md#working-rules)). A mismatch found between these files and the code during a review is reported, and added to the [known gaps](addons/documentation/known_gaps.md) if the change doesn't fix it.
 
 ## Blocking issues
 
@@ -24,7 +24,7 @@ A change must not be merged if it:
 - **Lets emails leave Mailpit automatically** to recipients the user didn't list in `MAILPIT_RELAY_MATCHING`.
 - **Breaks PHP 7.4 compatibility** of the PHP code shipped in `html/`: no `match`, nullsafe operator `?->`, named arguments, union or `mixed` types, constructor promotion, enums, `readonly`, `never`, `str_contains()` / `str_starts_with()`... Check with `docker exec php7.4 php -l`.
 - **Makes the dashboard depend on the network** (CDN, web fonts, analytics) or on a slow service (see below).
-- **Leaves `AGENTS.md` or `REVIEW.md` out of date**: a feature, behavior, requirement or decision added, removed or changed by the pull request isn't reflected in them, a known gap it fixes is still listed, or a mismatch it reveals between these files and the code isn't added to the [known gaps](#known-gaps).
+- **Leaves `AGENTS.md`, `REVIEW.md` or the known gaps out of date**: a feature, behavior, requirement or decision added, removed or changed by the pull request isn't reflected in them, a known gap it fixes is still listed, or a mismatch it reveals between these files and the code isn't added to the [known gaps](addons/documentation/known_gaps.md).
 
 ## Consistency checks
 
@@ -32,7 +32,7 @@ Most features are declared in several places. When a change touches one of them,
 
 | The change touches | Also check |
 |---|---|
-| A feature or a behavior (added, removed or modified) | The matching section of `AGENTS.md` (purpose, requirements, checklists), and this file if it changes a check, a decision already made or a known gap |
+| A feature or a behavior (added, removed or modified) | The matching section of `AGENTS.md` (purpose, requirements, checklists), this file if it changes a check or a decision already made, and the [known gaps](addons/documentation/known_gaps.md) if it fixes or reveals one |
 | A PHP version | Compose service, Apache and nginx ports, `httpd-vhosts.conf` and `app.conf` blocks, `.env`, `x-dashboard-env`, browser extension `php_version_installed`, `itop_run_cron.json`, readme ([checklist](AGENTS.md#add-a-php-version)) |
 | An entry point (port, virtual host, automatic mode) | **Both** `apache/httpd-vhosts.conf` and `nginx/app.conf`, the dashboard, the readme |
 | A service | `ENABLE_*` flag and ports in `.env` and compose, `x-dashboard-env` and `html/index.php` if users reach it, readme ([checklist](AGENTS.md#add-a-service)) |
@@ -113,11 +113,4 @@ Settled, don't reopen them in a review:
 
 ## Known gaps
 
-Real issues, to fix in their own pull request. Don't block an unrelated change because of them, but don't make them worse:
-
-- Apache automatic mode has no fallback without the `X-PHP-Version` header: it answers `500` after about 4 s (`DNS lookup failure for: php`), where nginx falls back to `php82`.
-- `SCRIPT_SERVER_PORT` defaults to `5000` in `docker-compose.yml` but to `8090` in `.env`.
-- `WEB_SVN_PORT` is used by `docker-compose.yml` but missing from `.env`.
-- `itop_run_cron.json` doesn't offer PHP 8.5.
-- `itop_unlock_setup.sh` runs its command in the `apache` container, so it fails when only nginx is enabled.
-- `itop_run_cron.sh` and `itop_unlock_setup.sh` build their command in a string run through `bash -c`, and don't validate the instance path they receive (see the [shared script requirements](AGENTS.md#requirements-shared-by-all-scripts)).
+Real issues, to fix in their own pull request, are listed in [addons/documentation/known_gaps.md](addons/documentation/known_gaps.md). Don't block an unrelated change because of them, but don't make them worse. A change that fixes one removes it from the list.
