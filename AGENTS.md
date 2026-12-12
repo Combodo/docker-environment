@@ -178,7 +178,8 @@ These rules apply to every feature:
 - The fresh clone is prepared in a temporary folder before the deployment folder is touched; a deletion that fails stops the deployment.
 - The deployed code is **always the exact Combodo branch**: an existing Git clone is updated by fetching from Combodo's URL (not from its own remotes) and forced to match it, so a fork remote, local commits and local changes to tracked files are discarded.
 - The database is dropped by running `docker exec` directly in the database container named in the configuration (`db_host`), with the database name quoted as an SQL identifier (names such as `itop-dev` are valid).
-- Ends by giving the files back to the web server user, in a web server container that is running (Apache **or** nginx, checked before replacing any file), by making the instance's `conf` writable, and by telling the user to run the setup (and its URL).
+- Everything it creates goes back to the owner of `/host_html` (the host user, which is also the user of the PHP and web server containers), with `chown` run directly in the Script Server container, so it works with Apache, nginx or both and needs no web server container: the parent folders it creates (e.g. `itop/core-branches`) right after creating them, the deployment folder at the end. Containers show this owner by its number (`1000`) or by their own name for it (`www-data`), the host by the user's name: it is the same user.
+- Ends by making the instance's `conf` writable and telling the user to run the setup (and its URL).
 
 ### WebSVN
 

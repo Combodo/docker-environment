@@ -303,14 +303,24 @@ else
     fi
   else
     print_default "Creating deployment folder ${ITOP_DEPLOYMENT_FOLDER_REMOTE_ABS_PATH}..."
-    # Note: Folders arborescence will be created as root user, I could not find a way to create them as www-data
-    #       The iTop root folder will be chown to www-data at the end of the script
-    if ! mkdir -p "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}"; then
+    # Find the first folder of the path that doesn't exist yet (e.g. `itop/core-branches` for `itop/core-branches/feature/x` when only `itop` exists),
+    # as `mkdir -p` creates it and its subfolders as this container's user (root)
+    # (the loop stops at the latest on the HTML folder, which exists, as the deployment path is a strict subfolder of it)
+    FIRST_CREATED_FOLDER_LOCAL_ABS_PATH="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}"
+    while [ ! -d "$(dirname -- "${FIRST_CREATED_FOLDER_LOCAL_ABS_PATH}")" ]; do
+      FIRST_CREATED_FOLDER_LOCAL_ABS_PATH=$(dirname -- "${FIRST_CREATED_FOLDER_LOCAL_ABS_PATH}")
+    done
+    if ! mkdir -p -- "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}"; then
       print_error "Error during creation of deployment folder, aborting deployment."
       exit 1
-    else
-      print_default "Deployment folder created."
     fi
+    # Give the created folders back to the owner of the HTML folder right away, so they don't stay owned by root even if the deployment fails later
+    # (the first created folder didn't exist before, so it only contains the folders just created; the deployment folder content is handled at the end)
+    if ! chown -R --reference="${HTML_FOLDER_LOCAL_ABS_PATH}" -- "${FIRST_CREATED_FOLDER_LOCAL_ABS_PATH}"; then
+      print_error "Error while giving the created folders back to the owner of the HTML folder, aborting deployment."
+      exit 1
+    fi
+    print_default "Deployment folder created."
     print_default ""
   fi
 
@@ -364,9 +374,15 @@ print_default "| Step 4/4 Prepare for setup |"
 print_default "+----------------------------+"
 
 # Set permissions back
+# Note: Files were written by this container's user (root), give them back to the owner of the HTML folder, which is the host user.
+#       It is also the user of the PHP and web server containers (their images remap it to `UID` / `GID`), so it works whichever web server
+#       is enabled (Apache, nginx or both) and without any of them running.
+#       (`-R` doesn't follow symbolic links, so nothing outside the deployment folder is changed)
 print_default "Set permissions correctly..."
-# Note: We set permissions directly on the webserver container as we don't know how to pass the webserver container UID/GID correctly
-docker exec -i apache chown -R www-data: "${ITOP_DEPLOYMENT_FOLDER_REMOTE_ABS_PATH}"
+if ! chown -R --reference="${HTML_FOLDER_LOCAL_ABS_PATH}" -- "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}"; then
+  print_error "Error while giving the files back to the owner of the HTML folder, iTop may not be able to write in ${ITOP_DEPLOYMENT_FOLDER_REMOTE_ABS_PATH}."
+  exit 1
+fi
 print_default ""
 
 # Unlock configuration file if it exists
