@@ -9,6 +9,9 @@ COLOR_ERROR='\033[0;31m'
 COLOR_WARNING='\033[1;33m'
 COLOR_INFO='\033[0;34m'
 
+# Official iTop repository, the only source of deployed code
+ITOP_REPOSITORY_URL="https://github.com/Combodo/iTop.git"
+
 # HTML folder root paths
 # - On the script-server container
 HTML_FOLDER_LOCAL_ABS_PATH="/host_html"
@@ -54,7 +57,8 @@ print_info() {
 
 clear_dir_contents() {
   local target_dir="$1"
-  # Never delete anything outside of the HTML folder, nor the HTML folder contents itself
+  # Safety net, independent from the path validation above: the target must be strictly inside the HTML folder
+  # (the trailing `/` in the pattern rejects the HTML folder itself, an empty value or any other location)
   if [[ -z "${target_dir}" || "${target_dir}" != "${HTML_FOLDER_LOCAL_ABS_PATH}/"* ]]; then
     print_error "Refusing to delete the contents of '${target_dir}', it is not a subfolder of the HTML folder."
     return 1
@@ -111,17 +115,22 @@ if [[ -z "$ITOP_DEPLOYMENT_PATH" ]]; then
 fi
 # - Ensure the deployment path stays inside the HTML folder, as files may be deleted from it
 #   Raw value check: relative path, no parent folder reference, no control character (e.g. line break) nor backslash
+#   - `== /*`: starts with a slash, so it is absolute
+#   - `"/${...}/" == *"/../"*`: contains a `..` segment (the added slashes also catch it at the very start or end)
+#   - `*[[:cntrl:]\\]*`: contains a control character or a backslash
 if [[ "${ITOP_DEPLOYMENT_PATH}" == /* || "/${ITOP_DEPLOYMENT_PATH}/" == *"/../"* || "${ITOP_DEPLOYMENT_PATH}" == *[[:cntrl:]\\]* ]]; then
   print_error "Invalid deployment path '${ITOP_DEPLOYMENT_PATH}': it must be relative to the HTML folder, must not contain '..', control characters nor backslashes."
   exit 1
 fi
-#   Canonical check: resolves symlinks and redundant segments, the result must be a strict subfolder of the HTML folder
+#   Canonical check: resolves symlinks and redundant segments (`.`, `//`), the result must be a strict subfolder of the HTML folder
+#   (`-m` accepts a folder that doesn't exist yet; the trailing `/` in the pattern rejects the HTML folder itself)
 ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH=$(realpath -m -- "${HTML_FOLDER_LOCAL_ABS_PATH}/${ITOP_DEPLOYMENT_PATH}")
 if [[ "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" != "${HTML_FOLDER_LOCAL_ABS_PATH}/"* ]]; then
   print_error "Invalid deployment path '${ITOP_DEPLOYMENT_PATH}': it must be a subfolder of the HTML folder, not the HTML folder itself nor something outside of it."
   exit 1
 fi
 # - Use the canonical relative path from now on, both container paths derive from it
+#   (`${VAR#prefix}` removes the prefix from the start of the value, here `/host_html/`, e.g. `/host_html/itop/x` => `itop/x`)
 ITOP_DEPLOYMENT_PATH="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH#"${HTML_FOLDER_LOCAL_ABS_PATH}/"}"
 ITOP_DEPLOYMENT_FOLDER_REMOTE_ABS_PATH="${HTML_FOLDER_REMOTE_ABS_PATH}/${ITOP_DEPLOYMENT_PATH}"
 # - Convert from boolean to integer (true => 1, false => 0)
@@ -252,23 +261,19 @@ print_default "+-----------------------------------+"
 if [ "${IS_DEPLOYMENT_FOLDER_ITOP_GIT_CLONE}" = true ] && [ "${DELETE_EXISTING_FILES}" = false ]; then
   print_default "Updating existing files from GitHub..."
 
-  if ! git -c safe.directory="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" -C "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" reset --hard; then
-    print_error "Error during git reset, aborting deployment."
+  # Note: The branch is always fetched from the official repository URL (not from the clone remotes) and the local branch is forced to match it,
+  #       so forks and local commits can't alter the deployed code.
+
+  # Download the branch from the official repository, the result is available as `FETCH_HEAD` (the remotes of the clone are ignored)
+  if ! git -c safe.directory="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" -C "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" fetch "${ITOP_REPOSITORY_URL}" "refs/heads/${ITOP_CORE_BRANCH}"; then
+    print_error "Error during git fetch of branch ${ITOP_CORE_BRANCH}, aborting deployment."
     exit 1
   fi
 
-  if ! git -c safe.directory="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" -C "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" fetch; then
-    print_error "Error during git fetch, aborting deployment."
-    exit 1
-  fi
-
-  if ! git -c safe.directory="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" -C "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" checkout "${ITOP_CORE_BRANCH}"; then
+  # Point the local branch (`-B` creates or resets it) to the downloaded commit, and `--force` discards local changes of tracked files
+  # (replaces the former `reset --hard` + `pull --rebase`, which would have kept local commits)
+  if ! git -c safe.directory="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" -C "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" checkout --force -B "${ITOP_CORE_BRANCH}" FETCH_HEAD; then
     print_error "Error during git checkout of branch ${ITOP_CORE_BRANCH}, aborting deployment."
-    exit 1
-  fi
-
-  if ! git -c safe.directory="${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" -C "${ITOP_DEPLOYMENT_FOLDER_LOCAL_ABS_PATH}" pull --rebase; then
-    print_error "Error during git pull, aborting deployment."
     exit 1
   fi
   print_default "Files updated."
@@ -276,7 +281,7 @@ else
   # Clone repository to a temporary folder in order to prepare everything before swapping folders
   TMP_GIT_CLONE_FOLDER_ABS_FOLDER="/tmp/itop-core-branch-clone-$(date +%Y%m%d%H%M%S)"
 
-  if ! git clone --branch "${ITOP_CORE_BRANCH}" https://github.com/Combodo/iTop.git "${TMP_GIT_CLONE_FOLDER_ABS_FOLDER}"; then
+  if ! git clone --branch "${ITOP_CORE_BRANCH}" "${ITOP_REPOSITORY_URL}" "${TMP_GIT_CLONE_FOLDER_ABS_FOLDER}"; then
     print_error "Git clone failed, aborting deployment."
     exit 1
   else

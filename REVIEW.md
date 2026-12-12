@@ -76,7 +76,7 @@ Requirements are in [AGENTS.md](AGENTS.md#script-server). Scripts run with the D
 - **Prerequisites are checked first**: the containers and files needed are verified before the first change, not after files are replaced.
 - **Apache and nginx**: no hardcoded `apache` container; the script works when only nginx is enabled.
 - A runner and its script stay in sync (option names, PHP versions, defaults), and a script that is new or changed is committed even though `data/` is ignored (`git add -f` for a new file).
-- Test a deployment with: a new path, an existing instance, an existing Git clone, with and without file and database deletion, `.` / `../x` / a symbolic link as path, a branch with a special character, and only nginx enabled.
+- Test a deployment with: a new path, an existing instance, an existing Git clone (including one whose `origin` is a fork and one with local commits), with and without file and database deletion, `.` / `../x` / a symbolic link as path, a branch with a special character, and only nginx enabled.
 
 ## Update procedure (`auto-update.sh`)
 
@@ -105,7 +105,7 @@ Settled, don't reopen them in a review:
 - **Dashboard statuses are fetched by the browser** rather than probed in parallel by PHP: simpler to maintain, and the page never waits.
 - **Dashboard theme is kept in a cookie**, not `localStorage`, so that it is shared by all the ports of a host.
 - **Script Server deploy runner writes in `html/`** (the mount is writable) and may delete a folder's contents when asked: it is deliberate, as long as the path stays confined to `/host_html`.
-- **Deploy runner only offers Combodo's branches** (`Combodo/iTop` on GitHub): forks and local branches are out of scope.
+- **Deploy runner only offers Combodo's branches** (`Combodo/iTop` on GitHub): forks and local branches are out of scope. An existing clone is never trusted: its remotes and local commits are ignored in favor of the official branch.
 
 ## Known gaps
 

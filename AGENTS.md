@@ -168,6 +168,7 @@ These rules apply to every feature:
 - The deployment folder is **confined to `/host_html`**, and can't be `/host_html` itself nor leave it, even with `..` or a symbolic link; any character is accepted otherwise (a branch name may hold `°`...).
 - Asks for confirmation before working in a non-empty folder, before deleting files and before dropping a database; refuses to delete outside `/host_html`.
 - The fresh clone is prepared in a temporary folder before the deployment folder is touched; a deletion that fails stops the deployment.
+- The deployed code is **always the exact Combodo branch**: an existing Git clone is updated by fetching from Combodo's URL (not from its own remotes) and forced to match it, so a fork remote, local commits and local changes to tracked files are discarded.
 - The database is dropped by running `docker exec` directly in the database container named in the configuration (`db_host`), with the database name quoted as an SQL identifier (names such as `itop-dev` are valid).
 - Ends by giving the files back to the web server user, in a web server container that is running (Apache **or** nginx, checked before replacing any file), by making the instance's `conf` writable, and by telling the user to run the setup (and its URL).
 
