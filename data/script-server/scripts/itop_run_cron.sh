@@ -150,17 +150,18 @@ else
 fi
 
 # Build command line
-CRON_COMMAND=$(cat <<EOF
-docker exec -i ${PHP_CONTAINER_NAME} php "${ITOP_CRON_REMOTE_ABS_PATH}" \
-  --auth_user=${ITOP_AUTH_USER} \
-  --auth_pwd=${ITOP_AUTH_PWD} \
-  --verbose=${VERBOSE_AS_INT}
-EOF
+# Note: An array keeps each value as a single argument, whatever its characters (e.g. a password with a space, a `$` or a quote),
+#       where a string run through `bash -c` would be split or interpreted
+CRON_COMMAND=(
+  docker exec -i "${PHP_CONTAINER_NAME}" php "${ITOP_CRON_REMOTE_ABS_PATH}"
+  "--auth_user=${ITOP_AUTH_USER}"
+  "--auth_pwd=${ITOP_AUTH_PWD}"
+  "--verbose=${VERBOSE_AS_INT}"
 )
 
 # Launch CRON job
-print_default "Executing: ${CRON_COMMAND}"
+print_default "Executing: ${CRON_COMMAND[*]}"
 print_default ""
 
 # Run command synchronously to keep stdout
-bash -c "${CRON_COMMAND}"
+"${CRON_COMMAND[@]}"

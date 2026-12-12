@@ -75,7 +75,7 @@ Requirements are in [AGENTS.md](AGENTS.md#script-server). Scripts run with the D
 - A long-running script traps `SIGINT` / `SIGTERM` and stops what it started in other containers when the user clicks STOP.
 - Scripts use `set -euo pipefail` and give clear error messages to non-technical users.
 - **A failure is never reported as a success**: check functions called in `if ! fn` or `fn || ...`, where `set -e` is disabled and only the last command's status counts (a final `shopt`, `echo`... hides a failed `rm`).
-- **Paths are confined**: any value used to build a path under `/host_html` is validated (relative, no `..`, no control character), canonicalized with `realpath -m` and must be a strict subfolder of `/host_html`; the local and remote paths derive from the validated value. A deletion helper refuses a target outside `/host_html`. The unlock runner is an exception (see [Decisions already made](#decisions-already-made)).
+- **Paths are confined**: any value used to build a path under `/host_html` is validated (relative, no `..`, no control character), canonicalized with `realpath -m` and must be a strict subfolder of `/host_html`; the local and remote paths derive from the validated value. A deletion helper refuses a target outside `/host_html`. The unlock and CRON runners are an exception (see [Decisions already made](#decisions-already-made)).
 - **No shell evaluation of values**: parameters and values read from a configuration file (database host or name...) never go through `bash -c`, `eval` or an unquoted expansion; `docker exec` is called directly with quoted arguments, and SQL identifiers are quoted.
 - **Prerequisites are checked first**: the containers and files needed are verified before the first change, not after files are replaced.
 - **Apache and nginx**: no hardcoded `apache` container; the script works when only nginx is enabled.
@@ -110,7 +110,7 @@ Settled, don't reopen them in a review:
 - **Dashboard theme is kept in a cookie**, not `localStorage`, so that it is shared by all the ports of a host.
 - **Script Server deploy runner writes in `html/`** (the mount is writable) and may delete a folder's contents when asked: it is deliberate, as long as the path stays confined to `/host_html`.
 - **Deploy runner only offers Combodo's branches** (`Combodo/iTop` on GitHub): forks and local branches are out of scope. An existing clone is never trusted: its remotes and local commits are ignored in favor of the official branch.
-- **Unlock runner keeps its code simple**: the instance comes from the runner's list and only its configuration file is made writable, so its path isn't validated nor checked for symbolic links. It's a development environment and no data is at stake.
+- **Unlock and CRON runners keep their code simple**: the instance and the PHP version come from the runners' lists, so they aren't validated (nor the configuration file checked for symbolic links). It's a development environment and no data is at stake.
 
 ## Known gaps
 

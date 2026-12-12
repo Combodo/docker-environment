@@ -141,7 +141,7 @@ These rules apply to every feature:
 - **STOP must stop everything**: a long-running script traps `SIGINT` / `SIGTERM` and stops what it started in other containers, otherwise it keeps running there.
 - **Clear errors for non-technical users**: `set -euo pipefail`, every failure explained in plain words and ending the script with a non-zero status. A failed step is **never reported as a success**, and a script doesn't carry on over a half-done step.
 - **Check prerequisites before changing anything**: files, containers and parameters are validated first, so a failure doesn't leave a half-modified instance.
-- **Any path is confined to `/host_html`**: a path coming from the user is validated (no `..`, relative, no control character), canonicalized with `realpath -m` and must be a strict subfolder of `/host_html`; both container paths are derived from the validated value, never from the raw input. The unlock runner is a deliberate exception: it only makes the configuration file of an instance picked in its list writable, so it keeps the path as is (see [REVIEW.md](REVIEW.md#decisions-already-made)).
+- **Any path is confined to `/host_html`**: a path coming from the user is validated (no `..`, relative, no control character), canonicalized with `realpath -m` and must be a strict subfolder of `/host_html`; both container paths are derived from the validated value, never from the raw input. The unlock and CRON runners are deliberate exceptions: they only use an instance picked in their list, so they keep its path as is (see [REVIEW.md](REVIEW.md#decisions-already-made)).
 - **Values are never evaluated by a shell**: run `docker exec` directly with quoted arguments, never through `bash -c` on a string built from a parameter or a value read in a configuration file. Quote SQL identifiers.
 - **Work with whichever web server is enabled** (Apache, nginx or both): don't hardcode the `apache` container.
 - **Destructive actions ask for confirmation** and are opt-in parameters.
@@ -152,7 +152,7 @@ These rules apply to every feature:
 **Purpose:** run the CRON of an iTop instance (notifications, backups, background tasks) with a chosen PHP version, to test it without setting up a scheduled task.
 
 - Parameters: iTop instance (list), authentication user and password (default `admin` / `admin`), PHP version, verbose.
-- Runs `webservices/cron.php` of the instance in the matching `phpX.Y` container; the instance must have this file.
+- Runs `webservices/cron.php` of the instance in the matching `phpX.Y` container, with `docker exec` called directly and each value passed as a single argument (a password may contain any character); the instance must have this file.
 - STOP kills the PHP process in the container (found with `pgrep` on the CRON path).
 - The PHP versions offered are the existing ones (see [Add a PHP version](#add-a-php-version)).
 

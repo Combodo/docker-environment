@@ -18,8 +18,7 @@ Known differences between the requirements described in [AGENTS.md](../../AGENTS
 
 ## Script Server
 
-- **`itop_run_cron.json` doesn't offer PHP 8.5.**
-- **`itop_run_cron.sh` builds its command in a string run through `bash -c`**, and doesn't validate the instance path it receives (see the [shared script requirements](../../AGENTS.md#requirements-shared-by-all-scripts)). For example, a CRON password with a space or a `$` is mangled.
+- **STOP on the CRON runner after the CRON has already ended** exits silently with code `1` instead of saying that the process couldn't be found: `pgrep` finds nothing and `set -e` stops the cleanup. Low priority, accepted as is for now.
 - **Instances deployed by the deploy runner at its default path aren't listed by the other runners**: `macros/list_itop_instance_with_valid_cron.sh` only finds instance folders at most 2 levels below `html/` (e.g. `itop/dev-develop`), while the deploy runner uses `itop/core-branches/<branch>` by default. The runner descriptions mention a "scan max depth" setting that doesn't exist.
 - **The deploy runner drops the database through `bash -c`**, with `db_host` used as container and client name (a value with a port or an IP fails) and the database name unquoted (a name such as `itop-dev` fails), after the files are replaced. Low priority, accepted as is for now.
 
