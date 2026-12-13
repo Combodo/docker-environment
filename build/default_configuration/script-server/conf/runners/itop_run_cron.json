@@ -1,6 +1,6 @@
 {
   "name": "iTop - Run CRON",
-  "description": "Run iTop CRON job to execute background tasks such as sending notifications, performing backups, ...\n_Note: If your iTop isn't listed, try to change the scan max depth, but mind that it will impact the page loading time._",
+  "description": "Run iTop CRON job to execute background tasks such as sending notifications, performing backups, ...\n_Note: iTop instances are searched up to 6 levels below the `html` folder by default (e.g. `itop/core-branches/feature/x`), change `SCRIPT_SERVER_ITOP_INSTANCES_SEARCH_MAX_DEPTH` in `.env.local` to search deeper._",
   "script_path": "scripts/itop_run_cron.sh",
   "parameters": [
     {

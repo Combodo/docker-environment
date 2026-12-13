@@ -254,6 +254,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       - TZ=Europe/Paris
+      - SCRIPT_SERVER_ITOP_INSTANCES_SEARCH_MAX_DEPTH=${SCRIPT_SERVER_ITOP_INSTANCES_SEARCH_MAX_DEPTH:-6}
     deploy:
       replicas: ${ENABLE_SCRIPT_SERVER:-0}
 

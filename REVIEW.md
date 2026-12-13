@@ -72,6 +72,7 @@ Most features are declared in several places. When a change touches one of them,
 Requirements are in [AGENTS.md](AGENTS.md#script-server). Scripts run with the Docker socket and, for the deploy runner, can delete files in `html/`: review them for what they can destroy.
 
 - Scripts find iTop instances themselves and only offer PHP versions that exist.
+- The instance list opens fast (the runner's form waits for it) and, with the default `SCRIPT_SERVER_ITOP_INSTANCES_SEARCH_MAX_DEPTH`, still finds an instance deployed at the deploy runner's default path (`itop/core-branches/<branch>`).
 - A long-running script traps `SIGINT` / `SIGTERM` and stops what it started in other containers when the user clicks STOP.
 - Scripts use `set -euo pipefail` and give clear error messages to non-technical users.
 - **A failure is never reported as a success**: check functions called in `if ! fn` or `fn || ...`, where `set -e` is disabled and only the last command's status counts (a final `shopt`, `echo`... hides a failed `rm`).

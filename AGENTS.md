@@ -137,7 +137,7 @@ These rules apply to every feature:
 
 #### Requirements shared by all scripts
 
-- **Users never type what the environment can find**: iTop instances come from a list built by a macro (`list_itop_instance_with_valid_cron.sh`); PHP versions come from the running PHP containers (`list_php_versions.sh`).
+- **Users never type what the environment can find**: iTop instances come from a list built by a macro (`list_itop_instance_with_valid_cron.sh`, which searches up to `SCRIPT_SERVER_ITOP_INSTANCES_SEARCH_MAX_DEPTH` levels below `html/`, 6 by default, without going inside the instances found; the default must keep covering the deploy runner's default path `itop/core-branches/<branch>`); PHP versions come from the running PHP containers (`list_php_versions.sh`).
 - **STOP must stop everything**: a long-running script traps `SIGINT` / `SIGTERM` and stops what it started in other containers, otherwise it keeps running there.
 - **Clear errors for non-technical users**: `set -euo pipefail`, every failure explained in plain words and ending the script with a non-zero status. A failed step is **never reported as a success**, and a script doesn't carry on over a half-done step.
 - **Check prerequisites before changing anything**: files, containers and parameters are validated first, so a failure doesn't leave a half-modified instance.

@@ -146,6 +146,9 @@ Official build based on `bugy/script-server` image. 🐳 [Docker official image 
 #### Default Listened Ports
 * `8090` WebUI
 
+#### Settings
+* `SCRIPT_SERVER_ITOP_INSTANCES_SEARCH_MAX_DEPTH` (default `6`): how many levels below the `html` folder the iTop instances are searched for the runners' lists. A higher value finds deeper instances but slows down the opening of the runners. Recreate the container after changing it (`docker compose --env-file .env.local up -d`).
+
 ### kCacheGrind
 Web GUI to inspect Valgrind and Xdebug profiling reports.\
 Official build based on `nedix/kcachegrind` image. 🐳 [Docker official image page](https://hub.docker.com/r/nedix/kcachegrind)
