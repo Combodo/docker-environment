@@ -11,10 +11,6 @@ Known differences between the requirements described in [AGENTS.md](../../AGENTS
 
 - **Apache automatic mode has no fallback without the `X-PHP-Version` header**: it answers `500` after about 4 s (`DNS lookup failure for: php`), where nginx falls back to `php82`. User side: [troubleshooting](troubleshooting.md#dns-lookup-failure-for-php).
 
-## Configuration
-
-- **`WEB_SVN_PORT` is used by `docker-compose.yml` but missing from `.env`**, so users don't see it and `auto-update.sh` never adds it to their `.env.local`.
-
 ## Script Server
 
 - **STOP on the CRON runner after the CRON has already ended** exits silently with code `1` instead of saying that the process couldn't be found: `pgrep` finds nothing and `set -e` stops the cleanup. Low priority, accepted as is for now.
