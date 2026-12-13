@@ -83,8 +83,9 @@ These rules apply to every feature:
 - **Apache** (enabled by default) and **nginx** are interchangeable. Both can run together only if their host ports differ (see `how_to.md`).
 - **One port per PHP version**, named after it: `74` → PHP 7.4, `80` → 8.0, ..., `85` → 8.5. The dashboard relies on this convention to deduce the version and the container (`86` → PHP 8.6 → `php86`).
 - **Automatic mode**: port `88` (HTTP) and `443` (HTTPS, self-signed certificate in `certs/webserver`) pick the PHP container from the `X-PHP-Version` header (`84` → `php84`).
-  - nginx falls back to `php82` without the header. It needs no `resolver`: the variable target matches the upstreams implicitly declared by the static `fastcgi_pass phpXX:9000` of each version block. Keep one static block per version, or add a `resolver`.
-  - Apache has no fallback: without the header it fails with `DNS lookup failure for: php` (documented in `troubleshooting.md`).
+  - Without the header, a request must **fail rather than fall back** to a PHP version the user didn't choose, so that a developer never tests on PHP 8.2 while thinking they use another version.
+  - Apache follows this rule: without the header it fails with `DNS lookup failure for: php` after about 8 s (documented in `troubleshooting.md`). The message is unclear, but accepted.
+  - nginx doesn't: it falls back to `php82` without the header, left as is for now (see the [known gaps](addons/documentation/known_gaps.md#web-servers)). It needs no `resolver`: the variable target matches the upstreams implicitly declared by the static `fastcgi_pass phpXX:9000` of each version block. Keep one static block per version, or add a `resolver`.
 - Requirements:
   - a change to entry points must be made in **both** `apache/httpd-vhosts.conf` and `nginx/app.conf`;
   - ports `88` and `443` are reserved for the automatic mode (a PHP 8.8 port would collide with `88`).
