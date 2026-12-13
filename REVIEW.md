@@ -107,6 +107,7 @@ Settled, don't reopen them in a review:
 
 - **`html/index.php` lives in `html/`** on purpose, so it's served at the root of every entry point. An update may overwrite a user's own `html/index.php`: accepted.
 - **nginx automatic mode needs no `resolver`** (see [Web servers](#web-servers)).
+- **`ENABLE_*` fallbacks are `0` in `docker-compose.yml`**, even when `.env` enables the service: a service only runs when the configuration enables it, `.env` holds the recommended values. Don't ask to align them (see [AGENTS.md](AGENTS.md#configuration-model)).
 - **Dashboard statuses are fetched by the browser** rather than probed in parallel by PHP: simpler to maintain, and the page never waits.
 - **Dashboard theme is kept in a cookie**, not `localStorage`, so that it is shared by all the ports of a host.
 - **Script Server deploy runner writes in `html/`** (the mount is writable) and may delete a folder's contents when asked: it is deliberate, as long as the path stays confined to `/host_html`.

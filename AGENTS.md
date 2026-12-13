@@ -55,6 +55,7 @@ These rules apply to every feature:
 - **`.env` holds the defaults, `.env.local` the user's values.** Containers are started with `docker compose --env-file .env.local up -d`. Never require users to edit `.env` or a tracked file.
 - **Every variable has a default in `docker-compose.yml`** (`${VAR:-default}`) and in `.env`, so that an older `.env.local` keeps working. `auto-update.sh` appends the variables missing from `.env.local`, taking their value from `.env`.
 - **Optional services are enabled with `ENABLE_*` flags** (`0` or `1`), used as `deploy.replicas`. PHP containers, MariaDB and MySQL always run.
+  - Their fallback in `docker-compose.yml` is always `0`, whatever `.env` says: a service only runs when the configuration enables it, and `.env` holds the recommended values (e.g. `ENABLE_APACHE=1`). A new service therefore stays off for an existing installation until `auto-update.sh` adds its flag to `.env.local`.
 - **Host ports are configurable** (`*_PORT*` variables) because they may already be used on the host. A value can be a port (`81`) or an address and a port (`127.0.0.1:81`).
 - **`conf/` is a copy of `build/default_configuration/`, overwritten at every update** (`cp -R` in `auto-update.sh`). A change meant for everyone goes in `build/default_configuration/`; a change made only in `conf/` is lost on the next update.
 - **`data/` must survive updates and container rebuilds** (databases, mails, dumps, profiles).
