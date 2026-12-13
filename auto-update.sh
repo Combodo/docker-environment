@@ -223,3 +223,4 @@ fi
 print_default ""
 
 print_success "Update and deployment successful!"
+run_and_log a echo "Auto-update completed on $(date '+%Y-%m-%d %H:%M:%S')"
