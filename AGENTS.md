@@ -127,7 +127,7 @@ These rules apply to every feature:
 
 ### Script Server
 
-**Purpose:** run common iTop maintenance tasks from a web UI, without a terminal (optional, `8090` in `.env`).
+**Purpose:** run common iTop maintenance tasks from a web UI, without a terminal (optional, `8090`).
 
 - Runners (the form shown to the user) in `build/default_configuration/script-server/conf/runners`, scripts in `data/script-server/scripts`, lists of choices in `data/script-server/scripts/macros`. A runner and its script go together: the runner's `param` values are the script's options.
 - `html/` is mounted at `/host_html` in the Script Server container, and is `/var/www/html` in the PHP and web server containers: scripts convert between both paths.

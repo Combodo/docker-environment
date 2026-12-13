@@ -13,7 +13,6 @@ Known differences between the requirements described in [AGENTS.md](../../AGENTS
 
 ## Configuration
 
-- **`SCRIPT_SERVER_PORT` defaults to `5000` in `docker-compose.yml` but to `8090` in `.env`.**
 - **`WEB_SVN_PORT` is used by `docker-compose.yml` but missing from `.env`**, so users don't see it and `auto-update.sh` never adds it to their `.env.local`.
 
 ## Script Server
