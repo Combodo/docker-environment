@@ -68,6 +68,8 @@ x-php: &default-php
     - ${DATA_FOLDER}/php/coverage:${PHP_COVERAGE_OUTPUT_FOLDER}
     - ${DATA_FOLDER}/php/profile:${PHP_PROFILE_OUTPUT_FOLDER}
     - ${CONF_FOLDER}/certs/database:/etc/database/certs:ro
+    # Data of the dashboard (favorite projects), kept across updates
+    - ${DATA_FOLDER}/dashboard:/opt/docker-environment/dashboard-data
     # Assets of the environment dashboard (html/index.php), such as its fonts so it works offline
     - ./addons/dashboard:/opt/docker-environment/dashboard:ro
   restart: always

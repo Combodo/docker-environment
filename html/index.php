@@ -4,7 +4,7 @@
  *
  * Shows what the Docker environment provides and where to reach it:
  * - the PHP version running this page,
- * - the projects of the HTML folder, with links for each web server entry point (PHP version),
+ * - the projects of the HTML folder, as its root folders or as a tree of the folders holding a project, with links for each web server entry point (PHP version),
  * - the tools, databases and web server entry points, with their reachability.
  *
  * Services configuration comes from the DOCKER_ENV_* variables that docker-compose.yml passes to the PHP containers.
@@ -12,6 +12,8 @@
  * After changing .env.local, recreate the containers (`docker compose --env-file .env.local up -d`) to update this page.
  *
  * The theme follows the system setting by default, with optional light/dark overrides.
+ * The projects view (root folders or tree) is kept for the browser session.
+ * Projects starred in the tree view are shown first in the root folders view, kept in data/dashboard/favorites.json (mounted in the PHP containers).
  *
  * Note: Must stay compatible with the oldest PHP version of the environment (7.4).
  */
@@ -36,6 +38,24 @@ const THEMES = [
 	'light' => ['label' => 'Light', 'icon' => 'sun', 'dark_media' => 'not all'],
 	'dark' => ['label' => 'Dark', 'icon' => 'moon', 'dark_media' => 'all'],
 ];
+// Projects view, kept for the browser session in a cookie, shared by every port of the host like the theme
+const PROJECTS_VIEW_COOKIE = 'docker_env_projects_view';
+const DEFAULT_PROJECTS_VIEW = 'roots';
+const PROJECTS_VIEWS = [
+	'roots' => ['label' => 'Root folders', 'icon' => 'grid'],
+	'tree' => ['label' => 'Tree', 'icon' => 'tree'],
+];
+// Tree view: a project is a folder with one of these files, searched for up to PROJECTS_MAX_DEPTH levels below the HTML folder,
+// without looking inside a project nor in the folders of dependencies (their demos and docs aren't projects)
+const PROJECT_INDEX_FILES = ['index.php', 'index.html'];
+const PROJECTS_MAX_DEPTH = 6;
+const PROJECTS_IGNORED_FOLDERS = ['vendor', 'lib', 'node_modules'];
+// Favorite projects: their paths below the HTML folder, in a file of data/dashboard mounted in the PHP containers,
+// so that they survive updates and are shared by every browser, host name and port
+const FAVORITES_FOLDER = '/opt/docker-environment/dashboard-data';
+const FAVORITES_FILE = FAVORITES_FOLDER.'/favorites.json';
+const FAVORITES_INVALID_MESSAGE = 'Favorites can\'t be read: data/dashboard/favorites.json isn\'t a JSON list of project paths, fix or delete it';
+const JSON_RESPONSE_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 
 /**
  * Sends one of the FONTS, mounted from addons/dashboard/fonts
@@ -243,6 +263,11 @@ function render_icon(string $name, int $size = 20): string
 		'monitor' => '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
 		'sun' => '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
 		'moon' => '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+		'grid' => '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+		'tree' => '<path d="M4 3v15a2 2 0 0 0 2 2h4M4 9h6"/><rect x="12" y="5" width="9" height="7" rx="1.5"/><rect x="12" y="15" width="9" height="7" rx="1.5"/>',
+		'search' => '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+		'chevron' => '<path d="M9 6l6 6-6 6"/>',
+		'star' => '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
 	];
 
 	return '<svg aria-hidden="true" width="'.$size.'" height="'.$size.'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'.$paths[$name].'</svg>';
@@ -277,6 +302,229 @@ function get_theme(): string
 	$theme = $_COOKIE[THEME_COOKIE] ?? null;
 
 	return (is_string($theme) && array_key_exists($theme, THEMES)) ? $theme : DEFAULT_THEME;
+}
+
+/**
+ * @return string Projects view chosen with the view switch, one of the PROJECTS_VIEWS keys
+ */
+function get_projects_view(): string
+{
+	$view = $_COOKIE[PROJECTS_VIEW_COOKIE] ?? null;
+
+	return (is_string($view) && array_key_exists($view, PROJECTS_VIEWS)) ? $view : DEFAULT_PROJECTS_VIEW;
+}
+
+/**
+ * Projects of the tree view: folders with one of the PROJECT_INDEX_FILES, without looking inside a project.
+ * A folder with a single subfolder is merged with it ("behat/behat-for-itop/web"), so that the tree isn't deeper than needed.
+ *
+ * @param string $folder
+ * @param int $level Level of the subfolders of $folder below the HTML folder
+ *
+ * @return array<int, array{name: string, children?: array}> Subfolders leading to a project, sorted by name, a project having no children
+ */
+function find_projects(string $folder, int $level = 1): array
+{
+	// Unreadable folder: skipped, as a warning would break the JSON response
+	$entries = is_readable($folder) ? (scandir($folder) ?: []) : [];
+	natcasesort($entries);
+	$nodes = [];
+	foreach ($entries as $entry) {
+		$path = $folder.DIRECTORY_SEPARATOR.$entry;
+		if ($entry[0] === '.' || in_array($entry, PROJECTS_IGNORED_FOLDERS, true) || !is_dir($path)) {
+			continue;
+		}
+
+		foreach (PROJECT_INDEX_FILES as $indexFile) {
+			if (is_file($path.DIRECTORY_SEPARATOR.$indexFile)) {
+				$nodes[] = ['name' => $entry];
+				continue 2;
+			}
+		}
+
+		$children = ($level < PROJECTS_MAX_DEPTH) ? find_projects($path, $level + 1) : [];
+		if (count($children) === 1) {
+			// Subfolders are already merged, so merging once is enough
+			$nodes[] = array_merge($children[0], ['name' => $entry.'/'.$children[0]['name']]);
+		} elseif (count($children) > 1) {
+			$nodes[] = ['name' => $entry, 'children' => $children];
+		}
+	}
+
+	return $nodes;
+}
+
+/**
+ * @param string[] $values
+ *
+ * @return string Values as code, separated by commas and $lastSeparator (e.g. "<code>a</code>, <code>b</code> and <code>c</code>")
+ */
+function render_code_list(array $values, string $lastSeparator): string
+{
+	$codes = array_map(function (string $value): string {
+		return '<code>'.escape($value).'</code>';
+	}, $values);
+	$last = array_pop($codes);
+
+	return (count($codes) > 0) ? implode(', ', $codes).' '.escape($lastSeparator).' '.$last : (string) $last;
+}
+
+/**
+ * @param string $path Path below the HTML folder
+ *
+ * @return bool Whether $path is a folder of the HTML folder with one of the PROJECT_INDEX_FILES
+ */
+function is_project_folder(string $path): bool
+{
+	// Relative path without "." or ".." folders nor control characters, so that it stays in the HTML folder
+	if (preg_match('/[\x00-\x1f\x7f]/', $path) === 1 || count(array_intersect(explode('/', $path), ['', '.', '..'])) > 0) {
+		return false;
+	}
+	foreach (PROJECT_INDEX_FILES as $indexFile) {
+		if (is_file(__DIR__.'/'.$path.'/'.$indexFile)) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * @return string|null Why favorites can't be used, null if they can
+ */
+function get_favorites_problem(): ?string
+{
+	if (!is_dir(FAVORITES_FOLDER)) {
+		return 'Favorites need the data/dashboard folder in the PHP containers: recreate them with docker compose --env-file .env.local up -d';
+	}
+	if (!is_writable(FAVORITES_FOLDER) || (is_file(FAVORITES_FILE) && !is_writable(FAVORITES_FILE))) {
+		return 'Favorites can\'t be saved: the PHP containers can\'t write in data/dashboard, make it belong to your user';
+	}
+
+	return null;
+}
+
+/**
+ * @return string[]|null Favorites listed in $json, null if it isn't a JSON list of paths (an empty file has none)
+ */
+function decode_favorites(string $json): ?array
+{
+	$favorites = (trim($json) === '') ? [] : json_decode($json, true);
+	if (!is_array($favorites) || array_values($favorites) !== $favorites || count(array_filter($favorites, 'is_string')) !== count($favorites)) {
+		return null;
+	}
+
+	return $favorites;
+}
+
+/**
+ * @return string[]|null Favorites of the favorites file, null if they can't be read (no file means no favorite yet)
+ */
+function read_favorites(): ?array
+{
+	if (!is_file(FAVORITES_FILE)) {
+		return [];
+	}
+
+	return is_readable(FAVORITES_FILE) ? decode_favorites((string) file_get_contents(FAVORITES_FILE)) : null;
+}
+
+/**
+ * @param string[] $favorites
+ *
+ * @return array<int, array{path: string, found: bool}> $favorites sorted the way the cards show them, by project name (last folder) then by path,
+ *     each with whether it is still a project folder
+ */
+function describe_favorites(array $favorites): array
+{
+	$getName = function (string $path): string {
+		$slash = strrpos($path, '/');
+
+		return ($slash === false) ? $path : substr($path, $slash + 1);
+	};
+	usort($favorites, function (string $a, string $b) use ($getName): int {
+		return strnatcasecmp($getName($a), $getName($b)) ?: strnatcasecmp($a, $b);
+	});
+
+	return array_map(function (string $path): array {
+		return ['path' => $path, 'found' => is_project_folder($path)];
+	}, $favorites);
+}
+
+/**
+ * Adds $path to the favorites or removes it, with the favorites file locked meanwhile so that two pages don't overwrite each other's change
+ *
+ * @param string $path Path below the HTML folder, which must be a project folder to be added
+ * @param bool $isFavorite
+ *
+ * @return array<int, array{path: string, found: bool}> Favorites once changed, as described by describe_favorites()
+ * @throws InvalidArgumentException|RuntimeException With a message for the user
+ */
+function change_favorite(string $path, bool $isFavorite): array
+{
+	$problem = get_favorites_problem();
+	if ($problem !== null) {
+		throw new RuntimeException($problem);
+	}
+	if ($isFavorite && !is_project_folder($path)) {
+		throw new InvalidArgumentException($path.' isn\'t a project folder of html/');
+	}
+
+	$file = @fopen(FAVORITES_FILE, 'c+');
+	if ($file === false) {
+		throw new RuntimeException('Couldn\'t open data/dashboard/favorites.json');
+	}
+	try {
+		if (!flock($file, LOCK_EX)) {
+			throw new RuntimeException('Couldn\'t lock data/dashboard/favorites.json');
+		}
+		// A file edited by hand into something else than a list of paths is left as is
+		$favorites = decode_favorites((string) stream_get_contents($file));
+		if ($favorites === null) {
+			throw new RuntimeException(FAVORITES_INVALID_MESSAGE);
+		}
+		$favorites = array_values(array_diff($favorites, [$path]));
+		if ($isFavorite) {
+			$favorites[] = $path;
+		}
+		$favorites = describe_favorites($favorites);
+		$json = json_encode(array_column($favorites, 'path'), JSON_PRETTY_PRINT | JSON_RESPONSE_FLAGS)."\n";
+		if (!ftruncate($file, 0) || !rewind($file) || fwrite($file, $json) !== strlen($json) || !fflush($file)) {
+			throw new RuntimeException('Couldn\'t write data/dashboard/favorites.json');
+		}
+
+		return $favorites;
+	} finally {
+		// Also releases the lock
+		fclose($file);
+	}
+}
+
+// Projects of the tree view, fetched by the page when the tree is shown: searching the HTML folder takes up to a second
+if (isset($_GET['projects'])) {
+	header('Content-Type: application/json');
+	header('Cache-Control: no-store');
+	echo json_encode(find_projects(__DIR__), JSON_RESPONSE_FLAGS);
+	exit;
+}
+
+// Favorite added or removed with a star of the page. Only JSON is accepted: browsers ask before letting another site send JSON (CORS preflight),
+// which this page doesn't answer, so that a page of another site can't change the favorites.
+if (isset($_GET['favorites'])) {
+	header('Content-Type: application/json');
+	header('Cache-Control: no-store');
+	try {
+		$isJsonPost = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') && (stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') === 0);
+		$request = $isJsonPost ? json_decode((string) file_get_contents('php://input'), true) : null;
+		if (!is_array($request) || !is_string($request['path'] ?? null) || !is_bool($request['favorite'] ?? null)) {
+			throw new InvalidArgumentException('Expected a JSON POST request with a "path" and a "favorite" boolean');
+		}
+		echo json_encode(['favorites' => change_favorite($request['path'], $request['favorite'])], JSON_RESPONSE_FLAGS);
+	} catch (Exception $exception) {
+		http_response_code(($exception instanceof InvalidArgumentException) ? 400 : 500);
+		echo json_encode(['error' => $exception->getMessage()], JSON_RESPONSE_FLAGS);
+	}
+	exit;
 }
 
 $theme = get_theme();
@@ -337,6 +585,15 @@ foreach (scandir(__DIR__) ?: [] as $entry) {
 	}
 }
 natcasesort($projects);
+$projectsView = (count($projects) > 0) ? get_projects_view() : DEFAULT_PROJECTS_VIEW;
+$isTreeView = ($projectsView === 'tree');
+// Favorite projects, shown first in the root folders view; without stars when they can't be used, with the reason in a notice
+$favoritesProblem = get_favorites_problem();
+$favoritePaths = ($favoritesProblem === null) ? read_favorites() : [];
+if ($favoritePaths === null) {
+	$favoritesProblem = FAVORITES_INVALID_MESSAGE;
+}
+$favorites = describe_favorites($favoritePaths ?? []);
 $projectsWebServer = (count($enabledWebServers) > 0) ? $enabledWebServers[0] : null;
 foreach ($enabledWebServers as $webServer) {
 	if (count(array_filter(array_column($webServer['entries'], 'is_current'))) > 0) {
@@ -480,6 +737,7 @@ if (isset($_GET['status'])) {
 			--notice: #92400e;
 			--notice-bg: rgba(245, 158, 11, .14);
 			--notice-border: rgba(245, 158, 11, .35);
+			--star: #b45309;
 			--aurora-1: radial-gradient(900px 560px at 6% -8%, rgba(167, 139, 250, .45), transparent 62%);
 			--aurora-2: radial-gradient(760px 520px at 100% 4%, rgba(56, 189, 248, .3), transparent 60%);
 			--aurora-3: radial-gradient(820px 600px at 55% 115%, rgba(244, 114, 182, .28), transparent 62%);
@@ -501,6 +759,11 @@ if (isset($_GET['status'])) {
 		.wrap { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 32px; max-width: 1760px; margin: 0 auto; padding: 24px 32px; }
 		.side { display: flex; flex: 1 1 300px; flex-direction: column; gap: 20px; }
 		.content { display: flex; flex: 999 1 640px; flex-direction: column; gap: 24px; min-width: 0; }
+		/* Tools and Databases: in the content with the root folders view, in a column on the right with the tree view */
+		.extras { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+		.wrap > .extras { flex: 1 1 380px; }
+		.wrap.is-tree-view .content { flex-basis: 560px; }
+		[hidden] { display: none !important; }
 		.side-cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; }
 		section { display: flex; flex-direction: column; gap: 12px; }
 		.section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 16px; }
@@ -576,6 +839,67 @@ if (isset($_GET['status'])) {
 		.arrow { flex: none; color: var(--muted); }
 		.empty { margin: 0; color: var(--muted); }
 
+		/* Projects view switch (root folders or tree), and the tree tools */
+		.projects-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+		.view-switch { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+		.view-option { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font: 500 14px var(--font); cursor: pointer; }
+		.view-option:hover { background: var(--raised); color: var(--text); }
+		.view-option[aria-pressed="true"] { background: var(--raised); color: var(--accent); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border); }
+		.tree-tools { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+		.filter { display: flex; flex: 0 1 300px; align-items: center; gap: 8px; min-width: min(220px, 100%); height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--muted); }
+		.filter:focus-within { border-color: var(--hover-ring); }
+		.filter input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: var(--text); font: 14px var(--mono); outline: none; }
+		.text-button { height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); font: 500 13px var(--font); white-space: nowrap; cursor: pointer; }
+		.text-button:hover { border-color: var(--hover-ring); }
+
+		/* Projects tree, as high as the screen as Tools and Databases are on its right */
+		.tree-card { padding: 8px; }
+		.tree-scroll { max-height: max(320px, calc(100vh - 240px)); overflow: auto; }
+		.tree, .tree ul { margin: 0; padding: 0; list-style: none; }
+		.tree ul { margin-left: 18px; padding-left: 12px; border-left: 1px solid var(--border); }
+		.tree-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 10px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font: 14px var(--mono); text-align: left; text-decoration: none; cursor: pointer; }
+		.tree-row:hover { background: var(--raised); text-decoration: none; }
+		.chevron { display: flex; flex: none; color: var(--muted); transition: transform .15s; }
+		.tree-group[aria-expanded="true"] .chevron { transform: rotate(90deg); }
+		.tree-folder { display: flex; flex: none; color: var(--muted); }
+		.tree-name { min-width: 0; overflow-wrap: anywhere; }
+		.tree-group .tree-name { font-weight: 600; }
+		.tree-app .tree-name { flex: 0 1 auto; font-weight: 700; }
+		.tree-prefix { color: var(--muted); font-weight: 400; }
+		.tree mark { border-radius: 3px; background: var(--projects-bg); color: var(--projects); font-weight: 700; }
+		.count { flex: none; margin-left: auto; padding: 1px 9px; border-radius: 999px; background: var(--projects-bg); color: var(--projects); font: 600 12px var(--font); }
+		.tree-app { padding-left: 36px; }
+		.tree-url { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--muted); font-size: 12px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+		.tree-app .arrow { opacity: .35; }
+		.tree-app:hover .arrow, .tree-app:focus-visible .arrow { opacity: 1; }
+		.tree-message { margin: 12px 10px; color: var(--muted); }
+		.tree-note { margin: 8px 10px 4px; color: var(--muted); font-size: 12px; }
+		.tree-note code { color: var(--text); }
+
+		/* Favorites: starred in the tree, shown first in the root folders view */
+		.roots, .favorites { display: flex; flex-direction: column; gap: 12px; }
+		.subhead { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .06em; line-height: 1.5; text-transform: uppercase; }
+		.subhead svg, .favorites-hint svg { color: var(--star); }
+		.subhead svg { fill: currentColor; }
+		.favorites-hint { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
+		.favorite { display: flex; align-items: center; gap: 4px; padding-right: 10px; transition: border-color .15s, box-shadow .15s, transform .15s; }
+		.favorite:not(.is-missing):hover { border-color: var(--hover-ring); box-shadow: var(--hover-shadow), inset 0 1px 0 var(--edge); transform: translateY(-1px); }
+		.favorite-link { display: flex; flex: 1 1 auto; align-items: center; gap: 14px; min-width: 0; padding: 12px 0 12px 16px; color: var(--text); text-decoration: none; }
+		a.favorite-link:hover { text-decoration: none; }
+		.favorite.is-missing .icon { opacity: .5; }
+		.favorite.is-missing .project-name { color: var(--muted); }
+		.star { display: flex; flex: none; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--muted); cursor: pointer; }
+		.star:hover { background: var(--raised); color: var(--star); }
+		.star[aria-pressed="true"] { color: var(--star); }
+		.star[aria-pressed="true"] svg { fill: currentColor; }
+		.star[aria-busy="true"] { cursor: progress; }
+		.tree-leaf { display: flex; align-items: center; gap: 2px; border-radius: 10px; }
+		.tree-leaf:hover { background: var(--raised); }
+		.tree-leaf .tree-app { flex: 1 1 auto; min-width: 0; }
+		.tree-leaf .tree-app:hover { background: transparent; }
+		.tree-leaf .star[aria-pressed="false"] { opacity: .45; }
+		.tree-leaf:hover .star, .tree-leaf .star:focus-visible { opacity: 1; }
+
 		/* Tools */
 		.tool { align-items: flex-start; gap: 14px; padding: 14px 16px; }
 		.tool-text { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
@@ -608,11 +932,16 @@ if (isset($_GET['status'])) {
 
 		@media (max-width: 640px) {
 			.wrap { gap: 24px; padding: 16px; }
+			.tree ul { margin-left: 12px; padding-left: 8px; }
+			.tree-url { display: none; }
 		}
 		@media (prefers-reduced-motion: reduce) {
 			a.card { transition: none; }
 			a.card:hover { transform: none; }
+			.favorite { transition: none; }
+			.favorite:not(.is-missing):hover { transform: none; }
 			.dot.is-checking { animation: none; }
+			.chevron { transition: none; }
 		}
 	</style>
 	<style id="dark-theme" media="<?= escape(THEMES[$theme]['dark_media']) ?>">
@@ -647,6 +976,7 @@ if (isset($_GET['status'])) {
 			--notice: #fcd34d;
 			--notice-bg: rgba(245, 158, 11, .12);
 			--notice-border: rgba(245, 158, 11, .3);
+			--star: #fbbf24;
 			--aurora-1: radial-gradient(900px 560px at 6% -8%, rgba(124, 58, 237, .38), transparent 62%);
 			--aurora-2: radial-gradient(760px 520px at 100% 4%, rgba(14, 165, 233, .22), transparent 60%);
 			--aurora-3: radial-gradient(820px 600px at 55% 115%, rgba(219, 39, 119, .2), transparent 62%);
@@ -654,7 +984,7 @@ if (isset($_GET['status'])) {
 	</style>
 </head>
 <body>
-<div class="wrap">
+<div class="wrap<?= $isTreeView ? ' is-tree-view' : '' ?>">
 	<aside class="side">
 		<div class="brand">
 			<span class="icon icon-brand"><?= render_icon('box', 22) ?></span>
@@ -724,7 +1054,7 @@ if (isset($_GET['status'])) {
 			</div>
 		<?php endif; ?>
 
-		<section aria-labelledby="projects-title">
+		<section aria-labelledby="projects-title" id="projects" data-base="<?= escape($projectsBaseUrl) ?>">
 			<div class="section-head">
 				<div>
 					<h1 id="projects-title">Projects</h1>
@@ -739,18 +1069,52 @@ if (isset($_GET['status'])) {
 				<?php endif; ?>
 			</div>
 			<?php if (count($projects) > 0): ?>
-				<div class="grid">
-					<?php foreach ($projects as $project): ?>
-						<?php $projectUrl = $projectsBaseUrl.rawurlencode($project).'/'; ?>
-						<a class="card project" href="<?= escape($projectUrl) ?>" data-project="<?= escape($project) ?>">
-							<span class="icon icon-projects"><?= render_icon('folder') ?></span>
-							<span class="project-text">
-								<span class="project-name"><?= escape($project) ?></span>
-								<span class="project-url"><?= escape(format_url($projectUrl)) ?></span>
-							</span>
-							<span class="arrow"><?= render_icon('arrow', 18) ?></span>
-						</a>
-					<?php endforeach; ?>
+				<div class="projects-toolbar">
+					<div class="view-switch" role="group" aria-label="Projects view" data-cookie="<?= escape(PROJECTS_VIEW_COOKIE) ?>" data-default-view="<?= escape(DEFAULT_PROJECTS_VIEW) ?>">
+						<?php foreach (PROJECTS_VIEWS as $viewName => $viewOption): ?>
+							<button type="button" class="view-option" data-view="<?= escape($viewName) ?>" aria-pressed="<?= ($viewName === $projectsView) ? 'true' : 'false' ?>"><?= render_icon($viewOption['icon'], 16) ?><?= escape($viewOption['label']) ?></button>
+						<?php endforeach; ?>
+					</div>
+					<div class="tree-tools" id="tree-tools"<?= $isTreeView ? '' : ' hidden' ?>>
+						<label class="filter"><?= render_icon('search', 16) ?><span class="sr-only">Filter projects</span><input type="search" id="projects-filter" placeholder="Filter projects" autocomplete="off" spellcheck="false"></label>
+						<button type="button" class="text-button" id="tree-expand">Expand all</button>
+						<button type="button" class="text-button" id="tree-collapse">Collapse all</button>
+					</div>
+				</div>
+				<?php if ($favoritesProblem !== null): ?>
+					<p class="notice"><?= escape($favoritesProblem) ?></p>
+				<?php endif; ?>
+				<div class="card tree-card" id="projects-tree"<?= $isTreeView ? '' : ' hidden' ?>>
+					<div class="tree-scroll">
+						<p class="tree-message" id="tree-message">Searching for projects…</p>
+						<ul class="tree" id="tree-root"></ul>
+					</div>
+					<p class="tree-note"><span id="tree-count"></span>Folders with an <?= render_code_list(PROJECT_INDEX_FILES, 'or') ?>, up to <?= escape((string) PROJECTS_MAX_DEPTH) ?> levels below <code>html/</code>, skipping <?= render_code_list(PROJECTS_IGNORED_FOLDERS, 'and') ?>. Single subfolders are merged.<?= ($favoritesProblem === null) ? ' Starred projects are shown first in Root folders.' : '' ?></p>
+					<p class="sr-only" aria-live="polite" id="tree-live"></p>
+				</div>
+				<div class="roots" id="projects-roots"<?= $isTreeView ? ' hidden' : '' ?>>
+					<?php if ($favoritesProblem === null): ?>
+						<?php // Favorite cards are rendered by the page, which also renders them again once a star is clicked ?>
+						<div class="favorites" id="favorites" data-favorites="<?= escape((string) json_encode($favorites, JSON_RESPONSE_FLAGS)) ?>"<?= (count($favorites) > 0) ? '' : ' hidden' ?>>
+							<h2 class="subhead"><?= render_icon('star', 14) ?>Favorites</h2>
+							<div class="grid" id="favorites-grid"></div>
+							<h2 class="subhead">Root folders</h2>
+						</div>
+						<p class="favorites-hint" id="favorites-hint"<?= (count($favorites) > 0) ? ' hidden' : '' ?>><?= render_icon('star', 16) ?>Star projects in the Tree view to keep them here.</p>
+					<?php endif; ?>
+					<div class="grid">
+						<?php foreach ($projects as $project): ?>
+							<?php $projectUrl = $projectsBaseUrl.rawurlencode($project).'/'; ?>
+							<a class="card project" href="<?= escape($projectUrl) ?>" data-project="<?= escape($project) ?>">
+								<span class="icon icon-projects"><?= render_icon('folder') ?></span>
+								<span class="project-text">
+									<span class="project-name"><?= escape($project) ?></span>
+									<span class="project-url"><?= escape(format_url($projectUrl)) ?></span>
+								</span>
+								<span class="arrow"><?= render_icon('arrow', 18) ?></span>
+							</a>
+						<?php endforeach; ?>
+					</div>
 				</div>
 			<?php else: ?>
 				<p class="empty">No project in the HTML folder yet.</p>
@@ -758,45 +1122,55 @@ if (isset($_GET['status'])) {
 		</section>
 
 		<?php if ($isConfigurationAvailable): ?>
-			<?php if (count($enabledTools) > 0): ?>
-				<section aria-labelledby="tools-title">
-					<h2 id="tools-title">Tools</h2>
-					<div class="grid grid-fit">
-						<?php foreach ($enabledTools as $tool): ?>
-							<a class="card tool" href="<?= escape($tool['url'] ?? '#') ?>">
-								<span class="icon icon-tools"><?= render_icon($tool['icon']) ?></span>
-								<span class="tool-text">
-									<span class="tool-head"><?= escape($tool['label']) ?> <?= render_status($tool['probe']) ?></span>
-									<span class="tool-description"><?= escape($tool['description']) ?></span>
-									<?php if ($tool['url'] !== null): ?>
-										<span class="tool-url"><?= escape(rtrim(format_url($tool['url']), '/')) ?> ↗</span>
-									<?php endif; ?>
-									<?php if ($tool['details'] !== null): ?>
-										<span class="tool-details"><?= escape($tool['details']) ?></span>
-									<?php endif; ?>
-								</span>
-							</a>
+			<?php ob_start(); ?>
+			<div class="extras" id="extras">
+				<?php if (count($enabledTools) > 0): ?>
+					<section aria-labelledby="tools-title">
+						<h2 id="tools-title">Tools</h2>
+						<div class="grid grid-fit">
+							<?php foreach ($enabledTools as $tool): ?>
+								<a class="card tool" href="<?= escape($tool['url'] ?? '#') ?>">
+									<span class="icon icon-tools"><?= render_icon($tool['icon']) ?></span>
+									<span class="tool-text">
+										<span class="tool-head"><?= escape($tool['label']) ?> <?= render_status($tool['probe']) ?></span>
+										<span class="tool-description"><?= escape($tool['description']) ?></span>
+										<?php if ($tool['url'] !== null): ?>
+											<span class="tool-url"><?= escape(rtrim(format_url($tool['url']), '/')) ?> ↗</span>
+										<?php endif; ?>
+										<?php if ($tool['details'] !== null): ?>
+											<span class="tool-details"><?= escape($tool['details']) ?></span>
+										<?php endif; ?>
+									</span>
+								</a>
+							<?php endforeach; ?>
+						</div>
+					</section>
+				<?php endif; ?>
+
+				<section aria-labelledby="databases-title">
+					<h2 id="databases-title">Databases</h2>
+					<div class="grid grid-databases">
+						<?php foreach ($databases as $database): ?>
+							<div class="card database">
+								<div class="database-name">
+									<span class="icon icon-databases"><?= render_icon('database') ?></span>
+									<?= escape($database['label']) ?>
+									<?= render_dot($database['probe']) ?>
+								</div>
+								<div class="address"><span class="address-label">host</span><code><?= escape($database['from_host']) ?></code><?= render_copy_button($database['from_host']) ?></div>
+								<div class="address"><span class="address-label">container</span><code><?= escape($database['from_containers']) ?></code><?= render_copy_button($database['from_containers']) ?></div>
+							</div>
 						<?php endforeach; ?>
 					</div>
 				</section>
-			<?php endif; ?>
-
-			<section aria-labelledby="databases-title">
-				<h2 id="databases-title">Databases</h2>
-				<div class="grid grid-databases">
-					<?php foreach ($databases as $database): ?>
-						<div class="card database">
-							<div class="database-name">
-								<span class="icon icon-databases"><?= render_icon('database') ?></span>
-								<?= escape($database['label']) ?>
-								<?= render_dot($database['probe']) ?>
-							</div>
-							<div class="address"><span class="address-label">host</span><code><?= escape($database['from_host']) ?></code><?= render_copy_button($database['from_host']) ?></div>
-							<div class="address"><span class="address-label">container</span><code><?= escape($database['from_containers']) ?></code><?= render_copy_button($database['from_containers']) ?></div>
-						</div>
-					<?php endforeach; ?>
-				</div>
-			</section>
+			</div>
+			<?php
+			// Tools and Databases: under the projects with the root folders view, in a column on the right with the tree view
+			$extras = (string) ob_get_clean();
+			if (!$isTreeView) {
+				echo $extras;
+			}
+			?>
 
 			<?php foreach ($enabledWebServers as $webServer): ?>
 				<section aria-labelledby="entries-<?= escape($webServer['container']) ?>-title">
@@ -828,31 +1202,380 @@ if (isset($_GET['status'])) {
 			<?php endforeach; ?>
 		<?php endif; ?>
 	</main>
+	<?php if ($isTreeView && isset($extras)) {
+		echo $extras;
+	} ?>
 </div>
 
-<p class="sr-only" aria-live="polite" id="copy-feedback"></p>
-<p class="toast" role="alert" id="copy-error" hidden></p>
+<p class="sr-only" aria-live="polite" id="live-feedback"></p>
+<p class="toast" role="alert" id="error-toast" hidden></p>
 <template id="icon-check"><?= render_icon('check', 16) ?></template>
 <template id="icon-cross"><?= render_icon('cross', 16) ?></template>
+<template id="icon-folder"><?= render_icon('folder', 18) ?></template>
+<template id="icon-chevron"><?= render_icon('chevron', 16) ?></template>
+<template id="icon-arrow"><?= render_icon('arrow', 16) ?></template>
+<template id="icon-project"><?= render_icon('folder') ?></template>
+<template id="icon-star"><?= render_icon('star', 18) ?></template>
 <script>
 	(function () {
-		// Project links follow the selected entry point (PHP version)
+		// Feedback for screen readers, and errors shown for a moment at the bottom of the page
+		var liveFeedback = document.getElementById('live-feedback');
+		var errorToast = document.getElementById('error-toast');
+		var errorToastTimeout = null;
+
+		function showError(message) {
+			clearTimeout(errorToastTimeout);
+			errorToast.hidden = false;
+			errorToast.textContent = message;
+			errorToastTimeout = setTimeout(function () {
+				errorToast.hidden = true;
+			}, 5000);
+		}
+
+		// Project links follow the selected entry point (PHP version), in both views. data-project holds the project path below the HTML folder.
+		var projectsSection = document.getElementById('projects');
 		var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab[data-base]'));
-		var projectLinks = Array.prototype.slice.call(document.querySelectorAll('a[data-project]'));
 		var projectsHint = document.getElementById('projects-hint');
+
+		function updateProjectLink(link) {
+			var url = projectsSection.dataset.base + link.dataset.project.split('/').map(encodeURIComponent).join('/') + '/';
+			link.href = url;
+			link.querySelector('.project-url').textContent = url.replace(/^http:\/\//, '');
+		}
+
 		tabs.forEach(function (tab) {
 			tab.addEventListener('click', function () {
 				tabs.forEach(function (otherTab) {
 					otherTab.setAttribute('aria-pressed', (otherTab === tab) ? 'true' : 'false');
 				});
-				projectLinks.forEach(function (link) {
-					var url = tab.dataset.base + encodeURIComponent(link.dataset.project) + '/';
-					link.href = url;
-					link.querySelector('.project-url').textContent = url.replace(/^http:\/\//, '');
-				});
+				projectsSection.dataset.base = tab.dataset.base;
+				Array.prototype.slice.call(document.querySelectorAll('a[data-project]')).forEach(updateProjectLink);
 				projectsHint.textContent = tab.dataset.hint;
 			});
 		});
+
+		// Projects view: root folders, or the tree of the folders holding a project, fetched once shown as searching the HTML folder takes up to a second
+		var viewSwitch = document.querySelector('.view-switch');
+		if (viewSwitch !== null) {
+			var wrap = document.querySelector('.wrap');
+			var extras = document.getElementById('extras');
+			var viewOptions = Array.prototype.slice.call(viewSwitch.querySelectorAll('.view-option'));
+			var rootsGrid = document.getElementById('projects-roots');
+			var treeCard = document.getElementById('projects-tree');
+			var treeTools = document.getElementById('tree-tools');
+			var treeRoot = document.getElementById('tree-root');
+			var treeMessage = document.getElementById('tree-message');
+			var treeCount = document.getElementById('tree-count');
+			var treeLive = document.getElementById('tree-live');
+			var filter = document.getElementById('projects-filter');
+			var folderIcon = document.getElementById('icon-folder').innerHTML;
+			var chevronIcon = document.getElementById('icon-chevron').innerHTML;
+			var arrowIcon = document.getElementById('icon-arrow').innerHTML;
+			var projectIcon = document.getElementById('icon-project').innerHTML;
+			var starIcon = document.getElementById('icon-star').innerHTML;
+			var favoritesBlock = document.getElementById('favorites');
+			var favoritesGrid = document.getElementById('favorites-grid');
+			var favoritesHint = document.getElementById('favorites-hint');
+			var favoritePaths = [];
+			var isTreeRequested = false;
+			var groups = [];
+			var branches = [];
+			var leaves = [];
+			var savedExpansion = null;
+
+			var createElement = function (tagName, className, text) {
+				var element = document.createElement(tagName);
+				if (className) {
+					element.className = className;
+				}
+				if (text !== undefined) {
+					element.textContent = text;
+				}
+
+				return element;
+			};
+
+			var createIcon = function (className, icon) {
+				var element = createElement('span', className);
+				element.innerHTML = icon;
+
+				return element;
+			};
+
+			var countProjects = function (node) {
+				return node.children ? node.children.reduce(function (sum, child) { return sum + countProjects(child); }, 0) : 1;
+			};
+
+			// Name of a project: its merged parent folders in grey, then its own folder, the filter matches marked
+			var renderName = function (container, name, query) {
+				var cut = name.lastIndexOf('/') + 1;
+				var lowerName = name.toLowerCase();
+				var matches = [];
+				for (var index = (query === '') ? -1 : lowerName.indexOf(query); index !== -1; index = lowerName.indexOf(query, index + query.length)) {
+					matches.push([index, index + query.length]);
+				}
+				var cuts = [0, cut, name.length];
+				matches.forEach(function (match) {
+					cuts.push(match[0], match[1]);
+				});
+				cuts.sort(function (a, b) { return a - b; });
+
+				container.textContent = '';
+				var prefix = (cut > 0) ? container.appendChild(createElement('span', 'tree-prefix')) : null;
+				for (var i = 0; i < cuts.length - 1; i++) {
+					if (cuts[i] === cuts[i + 1]) {
+						continue;
+					}
+					var text = name.slice(cuts[i], cuts[i + 1]);
+					var isMatch = matches.some(function (match) { return cuts[i] >= match[0] && cuts[i] < match[1]; });
+					((cuts[i] < cut) ? prefix : container).appendChild(isMatch ? createElement('mark', null, text) : document.createTextNode(text));
+				}
+			};
+
+			// Star of a project, pressed when it is a favorite
+			var setStar = function (star, isFavorite) {
+				star.setAttribute('aria-pressed', isFavorite ? 'true' : 'false');
+				star.title = isFavorite ? 'Remove from favorites' : 'Add to favorites';
+			};
+
+			var createStar = function (path) {
+				var star = createElement('button', 'star');
+				star.type = 'button';
+				star.dataset.path = path;
+				star.setAttribute('aria-label', 'Favorite ' + path);
+				star.innerHTML = starIcon;
+				setStar(star, favoritePaths.indexOf(path) !== -1);
+
+				return star;
+			};
+
+			// Favorite cards, in the order of the page that sent them; a folder that is no longer a project stays until it is removed
+			var renderFavorites = function (favorites) {
+				favoritePaths = favorites.map(function (favorite) { return favorite.path; });
+				favoritesGrid.textContent = '';
+				favorites.forEach(function (favorite) {
+					var cut = favorite.path.lastIndexOf('/') + 1;
+					var card = favoritesGrid.appendChild(createElement('div', 'card favorite' + (favorite.found ? '' : ' is-missing')));
+					var link = card.appendChild(createElement(favorite.found ? 'a' : 'span', 'favorite-link'));
+					link.appendChild(createIcon('icon icon-projects', projectIcon));
+					var text = link.appendChild(createElement('span', 'project-text'));
+					text.appendChild(createElement('span', 'project-name', favorite.path.slice(cut)));
+					text.appendChild(createElement('span', 'project-url', favorite.found ? '' : 'Not found in html/' + favorite.path.slice(0, cut)));
+					if (favorite.found) {
+						link.dataset.project = favorite.path;
+						updateProjectLink(link);
+					}
+					card.appendChild(createStar(favorite.path));
+				});
+				favoritesBlock.hidden = (favorites.length === 0);
+				favoritesHint.hidden = (favorites.length > 0);
+				leaves.forEach(function (leaf) {
+					setStar(leaf.lastChild, favoritePaths.indexOf(leaf.lastChild.dataset.path) !== -1);
+				});
+			};
+
+			// The star changes once the favorites are saved, so that it never shows a change that failed
+			var changeFavorite = function (star) {
+				var path = star.dataset.path;
+				var isFavorite = (star.getAttribute('aria-pressed') !== 'true');
+				if (star.getAttribute('aria-busy') === 'true') {
+					return;
+				}
+				star.setAttribute('aria-busy', 'true');
+				fetch('?favorites', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: path, favorite: isFavorite}), cache: 'no-store'})
+					.then(function (response) {
+						return response.json().then(function (result) {
+							if (!response.ok || !result.favorites) {
+								throw new Error(result.error || 'HTTP ' + response.status);
+							}
+
+							return result.favorites;
+						}, function () {
+							throw new Error('HTTP ' + response.status);
+						});
+					})
+					.then(function (favorites) {
+						renderFavorites(favorites);
+						liveFeedback.textContent = path + (isFavorite ? ' added to the favorites' : ' removed from the favorites');
+					})
+					.catch(function (error) {
+						showError('Couldn\'t ' + (isFavorite ? 'add ' + path + ' to' : 'remove ' + path + ' from') + ' the favorites: ' + error.message);
+					})
+					.then(function () {
+						star.removeAttribute('aria-busy');
+					});
+			};
+
+			var setExpanded = function (button, isExpanded) {
+				button.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+				button.nextElementSibling.hidden = !isExpanded;
+			};
+
+			// Folders of the first level are expanded, the others collapsed
+			var renderNodes = function (nodes, parentPath, depth, list) {
+				nodes.forEach(function (node) {
+					var path = (parentPath === '') ? node.name : parentPath + '/' + node.name;
+					var item = list.appendChild(createElement('li'));
+					if (node.children) {
+						var count = countProjects(node);
+						var button = item.appendChild(createElement('button', 'tree-row tree-group'));
+						button.type = 'button';
+						button.appendChild(createIcon('chevron', chevronIcon));
+						button.appendChild(createIcon('tree-folder', folderIcon));
+						button.appendChild(createElement('span', 'tree-name', node.name));
+						button.appendChild(createElement('span', 'count', String(count))).appendChild(createElement('span', 'sr-only', (count === 1) ? ' project' : ' projects'));
+						item.appendChild(createElement('ul'));
+						setExpanded(button, depth === 0);
+						groups.push(button);
+						branches.push(item);
+						renderNodes(node.children, path, depth + 1, item.lastChild);
+					} else {
+						item.className = 'tree-leaf';
+						item.dataset.path = path.toLowerCase();
+						var link = item.appendChild(createElement('a', 'tree-row tree-app'));
+						link.dataset.project = path;
+						link.dataset.name = node.name;
+						link.appendChild(createIcon('tree-folder', folderIcon));
+						renderName(link.appendChild(createElement('span', 'tree-name')), node.name, '');
+						link.appendChild(createElement('span', 'tree-url project-url'));
+						link.appendChild(createIcon('arrow', arrowIcon));
+						updateProjectLink(link);
+						if (favoritesBlock !== null) {
+							item.appendChild(createStar(path));
+						}
+						leaves.push(item);
+					}
+				});
+			};
+
+			// Filter on the project path: matching projects are shown with their parent folders, expanded; the expansion is restored once cleared
+			var applyFilter = function () {
+				var query = filter.value.trim().toLowerCase();
+				if (leaves.length === 0) {
+					return;
+				}
+				if (query !== '' && savedExpansion === null) {
+					savedExpansion = groups.map(function (button) { return button.getAttribute('aria-expanded') === 'true'; });
+				}
+
+				var matchCount = 0;
+				leaves.forEach(function (leaf) {
+					var isMatch = (query === '') || (leaf.dataset.path.indexOf(query) !== -1);
+					var link = leaf.firstChild;
+					leaf.hidden = !isMatch;
+					matchCount += isMatch ? 1 : 0;
+					renderName(link.querySelector('.tree-name'), link.dataset.name, isMatch ? query : '');
+				});
+				branches.forEach(function (branch) {
+					var hasMatch = branch.querySelector('li:not([hidden]) > .tree-app') !== null;
+					branch.hidden = !hasMatch;
+					if (query !== '' && hasMatch) {
+						setExpanded(branch.firstChild, true);
+					}
+				});
+				if (query === '' && savedExpansion !== null) {
+					groups.forEach(function (button, index) {
+						setExpanded(button, savedExpansion[index]);
+					});
+					savedExpansion = null;
+				}
+
+				treeMessage.textContent = 'No project matches the filter.';
+				treeMessage.hidden = (matchCount > 0);
+				treeLive.textContent = (query === '') ? '' : matchCount + ((matchCount === 1) ? ' project matches' : ' projects match');
+			};
+
+			var loadTree = function () {
+				if (isTreeRequested) {
+					return;
+				}
+				isTreeRequested = true;
+				fetch('?projects', {cache: 'no-store'})
+					.then(function (response) {
+						if (!response.ok) {
+							throw new Error('HTTP ' + response.status);
+						}
+
+						return response.json();
+					})
+					.then(function (nodes) {
+						var total = nodes.reduce(function (sum, node) { return sum + countProjects(node); }, 0);
+						renderNodes(nodes, '', 0, treeRoot);
+						treeCount.textContent = total + ((total === 1) ? ' project. ' : ' projects. ');
+						treeMessage.textContent = 'No project found in the HTML folder.';
+						treeMessage.hidden = (total > 0);
+						applyFilter();
+					})
+					.catch(function (error) {
+						// Tried again the next time the tree is shown
+						isTreeRequested = false;
+						treeMessage.textContent = 'Couldn\'t list the projects (' + error.message + ').';
+					});
+			};
+
+			treeRoot.addEventListener('click', function (event) {
+				var star = event.target.closest('.star');
+				if (star !== null) {
+					changeFavorite(star);
+
+					return;
+				}
+				var button = event.target.closest('.tree-group');
+				if (button !== null) {
+					setExpanded(button, button.getAttribute('aria-expanded') !== 'true');
+				}
+			});
+			document.getElementById('tree-expand').addEventListener('click', function () {
+				groups.forEach(function (button) { setExpanded(button, true); });
+			});
+			document.getElementById('tree-collapse').addEventListener('click', function () {
+				groups.forEach(function (button) { setExpanded(button, false); });
+			});
+			filter.addEventListener('input', applyFilter);
+			if (favoritesBlock !== null) {
+				favoritesGrid.addEventListener('click', function (event) {
+					var star = event.target.closest('.star');
+					if (star !== null) {
+						changeFavorite(star);
+					}
+				});
+				renderFavorites(JSON.parse(favoritesBlock.dataset.favorites));
+			}
+
+			// Tools and Databases go in a column on the right with the tree, as it takes the height of the screen
+			var showView = function (view) {
+				var isTree = (view === 'tree');
+				viewOptions.forEach(function (option) {
+					option.setAttribute('aria-pressed', (option.dataset.view === view) ? 'true' : 'false');
+				});
+				rootsGrid.hidden = isTree;
+				treeCard.hidden = !isTree;
+				treeTools.hidden = !isTree;
+				wrap.classList.toggle('is-tree-view', isTree);
+				if (extras !== null) {
+					if (isTree) {
+						wrap.appendChild(extras);
+					} else {
+						projectsSection.parentNode.insertBefore(extras, projectsSection.nextSibling);
+					}
+				}
+				if (isTree) {
+					loadTree();
+				}
+			};
+
+			// The view is kept for the browser session (cookie without Max-Age), for every port of the host like the theme (removed for the default view)
+			viewOptions.forEach(function (option) {
+				option.addEventListener('click', function () {
+					var view = option.dataset.view;
+					document.cookie = viewSwitch.dataset.cookie + '=' + view + '; Path=/; SameSite=Lax' + ((view === viewSwitch.dataset.defaultView) ? '; Max-Age=0' : '');
+					showView(view);
+				});
+			});
+			if (!treeCard.hidden) {
+				loadTree();
+			}
+		}
 
 		// Theme switch: the dark theme stylesheet follows the chosen option, kept in a cookie for every port of the host (removed for the default one)
 		var darkTheme = document.getElementById('dark-theme');
@@ -975,18 +1698,6 @@ if (isset($_GET['status'])) {
 
 		var checkIcon = document.getElementById('icon-check').innerHTML;
 		var crossIcon = document.getElementById('icon-cross').innerHTML;
-		var copyFeedback = document.getElementById('copy-feedback');
-		var copyError = document.getElementById('copy-error');
-		var copyErrorTimeout = null;
-
-		function showCopyError(message) {
-			clearTimeout(copyErrorTimeout);
-			copyError.hidden = false;
-			copyError.textContent = message;
-			copyErrorTimeout = setTimeout(function () {
-				copyError.hidden = true;
-			}, 5000);
-		}
 
 		Array.prototype.slice.call(document.querySelectorAll('.copy[data-copy]')).forEach(function (button) {
 			var copyIcon = button.innerHTML;
@@ -1007,7 +1718,7 @@ if (isset($_GET['status'])) {
 			button.addEventListener('click', function () {
 				copyText(button.dataset.copy).then(function () {
 					showResult('is-copied', checkIcon);
-					copyFeedback.textContent = 'Copied ' + button.dataset.copy;
+					liveFeedback.textContent = 'Copied ' + button.dataset.copy;
 				}, function () {
 					// Clipboard denied or unavailable: the address is selected so that it can be copied by hand
 					var range = document.createRange();
@@ -1015,7 +1726,7 @@ if (isset($_GET['status'])) {
 					window.getSelection().removeAllRanges();
 					window.getSelection().addRange(range);
 					showResult('is-failed', crossIcon);
-					showCopyError('Couldn\'t copy ' + button.dataset.copy + ', it is selected: copy it with Ctrl+C (⌘C on macOS)');
+					showError('Couldn\'t copy ' + button.dataset.copy + ', it is selected: copy it with Ctrl+C (⌘C on macOS)');
 				});
 			});
 		});
