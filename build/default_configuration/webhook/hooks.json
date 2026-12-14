@@ -1,0 +1,29 @@
+[
+  {
+    "id": "restart-environment",
+    "execute-command": "/bin/sh",
+    "pass-arguments-to-command": [{"source": "string", "name": "/etc/webhook/restart_environment.sh"}],
+    "http-methods": ["POST"],
+    "include-command-output-in-response": true,
+    "include-command-output-in-response-on-error": true
+  },
+  {
+    "id": "restart-environment-force",
+    "execute-command": "/bin/sh",
+    "pass-arguments-to-command": [
+      {"source": "string", "name": "/etc/webhook/restart_environment.sh"},
+      {"source": "string", "name": "--force-recreate"}
+    ],
+    "http-methods": ["POST"],
+    "include-command-output-in-response": true,
+    "include-command-output-in-response-on-error": true
+  },
+  {
+    "id": "restart-environment-status",
+    "execute-command": "/bin/sh",
+    "pass-arguments-to-command": [{"source": "string", "name": "/etc/webhook/restart_environment_status.sh"}],
+    "http-methods": ["GET"],
+    "include-command-output-in-response": true,
+    "include-command-output-in-response-on-error": true
+  }
+]

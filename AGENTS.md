@@ -27,6 +27,7 @@ This repository is a Docker environment to **develop and test iTop** (and other 
   - catch and inspect **every email** the applications send;
   - **debug, profile and measure coverage** with Xdebug;
   - run common **iTop maintenance tasks** from a web UI (Script Server);
+  - **restart the environment** after changing `.env.local`, from the dashboard (webhook);
   - **update** the environment without losing local settings and data.
 
 ## Repository map
@@ -36,7 +37,7 @@ This repository is a Docker environment to **develop and test iTop** (and other 
 | `docker-compose.yml` | All services, PHP templates (`x-php`, `x-php-build`) and the variables passed to the dashboard (`x-dashboard-env`) | yes |
 | `.env` | Default configuration (ports, service enablement, folders, placeholder passwords) | yes |
 | `.env.local` | User's own configuration, a copy of `.env` they edit | **no** |
-| `build/` | Dockerfiles (`php`, `apache`, `nginx`, `script-server`) | yes |
+| `build/` | Dockerfiles (`php`, `apache`, `nginx`, `script-server`, `webhook`) | yes |
 | `build/default_configuration/` | Default configuration of every service, copied to `conf/` | yes |
 | `conf/` | Live configuration mounted in the containers | **no** |
 | `data/` | Persistent data: databases, dumps, Mailpit, Xdebug outputs, Script Server scripts, dashboard preferences | partly (folder placeholders and Script Server scripts) |
@@ -184,6 +185,23 @@ These rules apply to every feature:
 - Everything it creates goes back to the owner of `/host_html` (the host user, which is also the user of the PHP and web server containers), with `chown` run directly in the Script Server container, so it works with Apache, nginx or both and needs no web server container: the parent folders it creates (e.g. `itop/core-branches`) right after creating them, the deployment folder at the end. Containers show this owner by its number (`1000`) or by their own name for it (`www-data`), the host by the user's name: it is the same user.
 - Ends by making the instance's `conf` writable and telling the user to run the setup (and its URL).
 
+### Webhook (restart from the dashboard)
+
+**Purpose:** let anyone apply a change of `.env.local` or start the stopped services, with a button of the dashboard instead of a command line (optional, `ENABLE_WEBHOOK`, enabled by default).
+
+- `webhook` service built from `build/webhook` (`almir/webhook` with the Docker CLI, running as root to use the Docker socket). Hooks and scripts in `build/default_configuration/webhook` (`hooks.json`, `restart_environment.sh`, `restart_environment_status.sh`), run with `/bin/sh` so they need no executable bit.
+- **No host port**: only the containers reach it, the dashboard through its PHP container (`?restart`, `?restart_status`). The browser never calls it directly, so no CORS is needed and nothing outside the host can trigger it.
+- The button runs `docker compose --env-file .env.local up --detach` on the project, exactly as the command the dashboard displays. It doesn't rebuild images (`--build`) and doesn't restart a running container whose configuration is unchanged.
+- **Recreate every container** (checkbox, `--force-recreate`, hook `restart-environment-force`): recreates all the containers, to apply what Compose doesn't detect, such as a change of a file of `conf/` (Compose only compares the resolved service configuration, not the content of the mounted files).
+- Requirements:
+  - **the command runs in a detached one-off container** (`docker_environment_restart`, outside the Compose project, kept once ended for its result): Compose may recreate any container of the project, the webhook and the PHP container serving the dashboard included, which would stop a command run by them halfway. Only one restart runs at a time;
+  - **the project is mounted at the same path as on the host** in the one-off container, read from the `com.docker.compose.project.working_dir` label of the webhook container: Compose resolves relative paths from it, and the Docker daemon mounts them from the host;
+  - **Docker Compose runs in the host's version**, read from the `com.docker.compose.version` label and downloaded from the GitHub releases (checksum verified) the first time, in the `docker_environment_webhook_compose_plugins` volume shared with the one-off container: another version computes other configuration hashes and recreates every container even when nothing changed;
+  - **a failure is reported in the dashboard** with the end of the Compose output, never as a success; the page follows the result through `?restart_status` and reloads once it succeeds, its own containers being possibly unavailable meanwhile;
+  - `?restart` only accepts a `POST` with the `X-Docker-Env-Restart` header, which a cross-site request can't send without a CORS preflight, never allowed; its `force` parameter must be `0` or `1`;
+  - **no value of the request reaches the webhook**: each mode has its own hook with fixed arguments, chosen by the dashboard;
+  - the button asks for confirmation, as recreating a container interrupts what it runs, with a stronger warning when every container is recreated.
+
 ### WebSVN
 
 **Purpose:** browse an SVN repository from a browser (optional, `8086`, `WEB_SVN_*` variables).
@@ -214,6 +232,7 @@ These rules apply to every feature:
   - **writes only the preferences file**, through `?preferences`, which accepts only JSON `POST` requests (a page of another site can't send one without a CORS preflight, which the dashboard doesn't answer) and only adds a folder of `html/` holding a project;
   - **never waits on a service to display**: a stopped container takes about 4 s to fail (name resolution), so statuses are fetched by the browser, one request per service, through `?status=<host>:<port>`, which only accepts the services shown on the page;
   - **never waits on the projects tree either**: searching `html/` takes about 0.3 s, up to more than a second right after a start, so the tree is fetched by the browser through `?projects`, only when the tree view is shown;
+  - shows the [restart button](#webhook-restart-from-the-dashboard) when the webhook is enabled, next to the command it runs;
   - **reflects any configuration**: Apache, nginx or both (project tabs follow the server serving the page), custom ports including address bindings, access through `localhost` or another host (WSL IP), new PHP versions discovered from their port name;
   - still lists the projects when the configuration isn't passed yet, with a notice explaining how to recreate the containers;
   - light, dark and system themes;
