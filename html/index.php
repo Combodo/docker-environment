@@ -12,8 +12,8 @@
  * After changing .env.local, recreate the containers (`docker compose --env-file .env.local up -d`) to update this page.
  *
  * The theme follows the system setting by default, with optional light/dark overrides.
- * The projects view (root folders or tree) is kept for the browser session.
- * Projects starred in the tree view are shown first in the root folders view, kept in data/dashboard/favorites.json (mounted in the PHP containers).
+ * Projects starred in the tree view are shown in a favorites view, next to the root folders and tree views.
+ * User preferences (theme, projects view, favorites) are kept in data/dashboard/preferences.json, mounted in the PHP containers.
  *
  * Note: Must stay compatible with the oldest PHP version of the environment (7.4).
  */
@@ -28,9 +28,6 @@ const MAILPIT_CONTAINER_SMTP_PORT = 1025;
 const ASSETS_FOLDER = '/opt/docker-environment/dashboard';
 const FONTS = ['sans' => 'Geist-Variable.woff2', 'mono' => 'GeistMono-Variable.woff2'];
 const FONTS_CACHE_SECONDS = 604800;
-// Theme choice, kept in a cookie as cookies are shared by every port of the host (unlike localStorage)
-const THEME_COOKIE = 'docker_env_theme';
-const THEME_COOKIE_MAX_AGE_SECONDS = 31536000;
 const DEFAULT_THEME = 'system';
 // The dark theme stylesheet applies when its media query matches: following the system, never or always
 const THEMES = [
@@ -38,10 +35,10 @@ const THEMES = [
 	'light' => ['label' => 'Light', 'icon' => 'sun', 'dark_media' => 'not all'],
 	'dark' => ['label' => 'Dark', 'icon' => 'moon', 'dark_media' => 'all'],
 ];
-// Projects view, kept for the browser session in a cookie, shared by every port of the host like the theme
-const PROJECTS_VIEW_COOKIE = 'docker_env_projects_view';
+// Projects views, in the order of the view switch: the favorites one is only offered when there are favorites
 const DEFAULT_PROJECTS_VIEW = 'roots';
 const PROJECTS_VIEWS = [
+	'favorites' => ['label' => 'Favorites', 'icon' => 'star'],
 	'roots' => ['label' => 'Root folders', 'icon' => 'grid'],
 	'tree' => ['label' => 'Tree', 'icon' => 'tree'],
 ];
@@ -50,11 +47,11 @@ const PROJECTS_VIEWS = [
 const PROJECT_INDEX_FILES = ['index.php', 'index.html'];
 const PROJECTS_MAX_DEPTH = 6;
 const PROJECTS_IGNORED_FOLDERS = ['vendor', 'lib', 'node_modules'];
-// Favorite projects: their paths below the HTML folder, in a file of data/dashboard mounted in the PHP containers,
-// so that they survive updates and are shared by every browser, host name and port
-const FAVORITES_FOLDER = '/opt/docker-environment/dashboard-data';
-const FAVORITES_FILE = FAVORITES_FOLDER.'/favorites.json';
-const FAVORITES_INVALID_MESSAGE = 'Favorites can\'t be read: data/dashboard/favorites.json isn\'t a JSON list of project paths, fix or delete it';
+// User preferences (theme, projects view, favorite projects as paths below the HTML folder), in a file of data/dashboard mounted
+// in the PHP containers, so that they survive updates and are the same for every browser, host name and port
+const PREFERENCES_FOLDER = '/opt/docker-environment/dashboard-data';
+const PREFERENCES_FILE = PREFERENCES_FOLDER.'/preferences.json';
+const PREFERENCES_INVALID_MESSAGE = 'Preferences can\'t be read: data/dashboard/preferences.json isn\'t a JSON object whose favorites are a list of paths, fix or delete it';
 const JSON_RESPONSE_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE;
 
 /**
@@ -297,21 +294,24 @@ function render_copy_button(string $value): string
 /**
  * @return string Theme chosen with the theme switch, one of the THEMES keys
  */
-function get_theme(): string
+function get_theme(array $preferences): string
 {
-	$theme = $_COOKIE[THEME_COOKIE] ?? null;
+	$theme = $preferences['theme'] ?? null;
 
 	return (is_string($theme) && array_key_exists($theme, THEMES)) ? $theme : DEFAULT_THEME;
 }
 
 /**
- * @return string Projects view chosen with the view switch, one of the PROJECTS_VIEWS keys
+ * @return string Projects view chosen with the view switch, one of the PROJECTS_VIEWS keys (the favorites one only when there are favorites)
  */
-function get_projects_view(): string
+function get_projects_view(array $preferences, bool $hasFavorites): string
 {
-	$view = $_COOKIE[PROJECTS_VIEW_COOKIE] ?? null;
+	$view = $preferences['projects_view'] ?? null;
+	if (!is_string($view) || !array_key_exists($view, PROJECTS_VIEWS) || ($view === 'favorites' && !$hasFavorites)) {
+		return DEFAULT_PROJECTS_VIEW;
+	}
 
-	return (is_string($view) && array_key_exists($view, PROJECTS_VIEWS)) ? $view : DEFAULT_PROJECTS_VIEW;
+	return $view;
 }
 
 /**
@@ -390,43 +390,47 @@ function is_project_folder(string $path): bool
 }
 
 /**
- * @return string|null Why favorites can't be used, null if they can
+ * @return string|null Why preferences can't be saved, null if they can
  */
-function get_favorites_problem(): ?string
+function get_preferences_problem(): ?string
 {
-	if (!is_dir(FAVORITES_FOLDER)) {
-		return 'Favorites need the data/dashboard folder in the PHP containers: recreate them with docker compose --env-file .env.local up -d';
+	if (!is_dir(PREFERENCES_FOLDER)) {
+		return 'Preferences (theme, projects view, favorites) can\'t be saved without the data/dashboard folder in the PHP containers: recreate them with docker compose --env-file .env.local up -d';
 	}
-	if (!is_writable(FAVORITES_FOLDER) || (is_file(FAVORITES_FILE) && !is_writable(FAVORITES_FILE))) {
-		return 'Favorites can\'t be saved: the PHP containers can\'t write in data/dashboard, make it belong to your user';
+	if (!is_writable(PREFERENCES_FOLDER) || (is_file(PREFERENCES_FILE) && !is_writable(PREFERENCES_FILE))) {
+		return 'Preferences (theme, projects view, favorites) can\'t be saved: the PHP containers can\'t write in data/dashboard, make it belong to your user';
 	}
 
 	return null;
 }
 
 /**
- * @return string[]|null Favorites listed in $json, null if it isn't a JSON list of paths (an empty file has none)
+ * @return array|null Preferences in $json, null if it isn't a JSON object whose favorites are a list of paths (an empty file has none)
  */
-function decode_favorites(string $json): ?array
+function decode_preferences(string $json): ?array
 {
-	$favorites = (trim($json) === '') ? [] : json_decode($json, true);
+	$preferences = (trim($json) === '') ? [] : json_decode($json, true);
+	if (!is_array($preferences) || (count($preferences) > 0 && array_values($preferences) === $preferences)) {
+		return null;
+	}
+	$favorites = $preferences['favorites'] ?? [];
 	if (!is_array($favorites) || array_values($favorites) !== $favorites || count(array_filter($favorites, 'is_string')) !== count($favorites)) {
 		return null;
 	}
 
-	return $favorites;
+	return $preferences;
 }
 
 /**
- * @return string[]|null Favorites of the favorites file, null if they can't be read (no file means no favorite yet)
+ * @return array|null Preferences of the preferences file, null if they can't be read (no file means no preference yet)
  */
-function read_favorites(): ?array
+function read_preferences(): ?array
 {
-	if (!is_file(FAVORITES_FILE)) {
+	if (!is_file(PREFERENCES_FILE)) {
 		return [];
 	}
 
-	return is_readable(FAVORITES_FILE) ? decode_favorites((string) file_get_contents(FAVORITES_FILE)) : null;
+	return is_readable(PREFERENCES_FILE) ? decode_preferences((string) file_get_contents(PREFERENCES_FILE)) : null;
 }
 
 /**
@@ -452,48 +456,58 @@ function describe_favorites(array $favorites): array
 }
 
 /**
- * Adds $path to the favorites or removes it, with the favorites file locked meanwhile so that two pages don't overwrite each other's change
+ * Changes one preference, with the preferences file locked meanwhile so that two pages don't overwrite each other's change
  *
- * @param string $path Path below the HTML folder, which must be a project folder to be added
- * @param bool $isFavorite
+ * @param mixed $request Decoded JSON request: {"theme": "dark"}, {"projects_view": "tree"} or {"favorite": "<path>", "starred": true|false},
+ *     a path being added only if it is a project folder
  *
- * @return array<int, array{path: string, found: bool}> Favorites once changed, as described by describe_favorites()
+ * @return array Preferences once changed
  * @throws InvalidArgumentException|RuntimeException With a message for the user
  */
-function change_favorite(string $path, bool $isFavorite): array
+function change_preferences($request): array
 {
-	$problem = get_favorites_problem();
+	$isTheme = is_array($request) && (array_keys($request) === ['theme']) && is_string($request['theme']) && array_key_exists($request['theme'], THEMES);
+	$isView = is_array($request) && (array_keys($request) === ['projects_view']) && is_string($request['projects_view']) && array_key_exists($request['projects_view'], PROJECTS_VIEWS);
+	$isFavorite = is_array($request) && (count($request) === 2) && is_string($request['favorite'] ?? null) && is_bool($request['starred'] ?? null);
+	if (!$isTheme && !$isView && !$isFavorite) {
+		throw new InvalidArgumentException('Expected a JSON POST request with a "theme", a "projects_view", or a "favorite" path and a "starred" boolean');
+	}
+	if ($isFavorite && $request['starred'] && !is_project_folder($request['favorite'])) {
+		throw new InvalidArgumentException($request['favorite'].' isn\'t a project folder of html/');
+	}
+	$problem = get_preferences_problem();
 	if ($problem !== null) {
 		throw new RuntimeException($problem);
 	}
-	if ($isFavorite && !is_project_folder($path)) {
-		throw new InvalidArgumentException($path.' isn\'t a project folder of html/');
-	}
 
-	$file = @fopen(FAVORITES_FILE, 'c+');
+	$file = @fopen(PREFERENCES_FILE, 'c+');
 	if ($file === false) {
-		throw new RuntimeException('Couldn\'t open data/dashboard/favorites.json');
+		throw new RuntimeException('Couldn\'t open data/dashboard/preferences.json');
 	}
 	try {
 		if (!flock($file, LOCK_EX)) {
-			throw new RuntimeException('Couldn\'t lock data/dashboard/favorites.json');
+			throw new RuntimeException('Couldn\'t lock data/dashboard/preferences.json');
 		}
-		// A file edited by hand into something else than a list of paths is left as is
-		$favorites = decode_favorites((string) stream_get_contents($file));
-		if ($favorites === null) {
-			throw new RuntimeException(FAVORITES_INVALID_MESSAGE);
+		// A file edited by hand into something else is left as is
+		$preferences = decode_preferences((string) stream_get_contents($file));
+		if ($preferences === null) {
+			throw new RuntimeException(PREFERENCES_INVALID_MESSAGE);
 		}
-		$favorites = array_values(array_diff($favorites, [$path]));
 		if ($isFavorite) {
-			$favorites[] = $path;
+			$favorites = array_values(array_diff($preferences['favorites'] ?? [], [$request['favorite']]));
+			if ($request['starred']) {
+				$favorites[] = $request['favorite'];
+			}
+			$preferences['favorites'] = $favorites;
+		} else {
+			$preferences = array_merge($preferences, $request);
 		}
-		$favorites = describe_favorites($favorites);
-		$json = json_encode(array_column($favorites, 'path'), JSON_PRETTY_PRINT | JSON_RESPONSE_FLAGS)."\n";
+		$json = json_encode((object) $preferences, JSON_PRETTY_PRINT | JSON_RESPONSE_FLAGS)."\n";
 		if (!ftruncate($file, 0) || !rewind($file) || fwrite($file, $json) !== strlen($json) || !fflush($file)) {
-			throw new RuntimeException('Couldn\'t write data/dashboard/favorites.json');
+			throw new RuntimeException('Couldn\'t write data/dashboard/preferences.json');
 		}
 
-		return $favorites;
+		return $preferences;
 	} finally {
 		// Also releases the lock
 		fclose($file);
@@ -508,18 +522,15 @@ if (isset($_GET['projects'])) {
 	exit;
 }
 
-// Favorite added or removed with a star of the page. Only JSON is accepted: browsers ask before letting another site send JSON (CORS preflight),
-// which this page doesn't answer, so that a page of another site can't change the favorites.
-if (isset($_GET['favorites'])) {
+// Preference changed with the theme switch, the projects view switch or a star of the page. Only JSON is accepted: browsers ask before
+// letting another site send JSON (CORS preflight), which this page doesn't answer, so that a page of another site can't change them.
+if (isset($_GET['preferences'])) {
 	header('Content-Type: application/json');
 	header('Cache-Control: no-store');
 	try {
 		$isJsonPost = (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') && (stripos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') === 0);
-		$request = $isJsonPost ? json_decode((string) file_get_contents('php://input'), true) : null;
-		if (!is_array($request) || !is_string($request['path'] ?? null) || !is_bool($request['favorite'] ?? null)) {
-			throw new InvalidArgumentException('Expected a JSON POST request with a "path" and a "favorite" boolean');
-		}
-		echo json_encode(['favorites' => change_favorite($request['path'], $request['favorite'])], JSON_RESPONSE_FLAGS);
+		$preferences = change_preferences($isJsonPost ? json_decode((string) file_get_contents('php://input'), true) : null);
+		echo json_encode(['favorites' => describe_favorites($preferences['favorites'] ?? [])], JSON_RESPONSE_FLAGS);
 	} catch (Exception $exception) {
 		http_response_code(($exception instanceof InvalidArgumentException) ? 400 : 500);
 		echo json_encode(['error' => $exception->getMessage()], JSON_RESPONSE_FLAGS);
@@ -527,7 +538,15 @@ if (isset($_GET['favorites'])) {
 	exit;
 }
 
-$theme = get_theme();
+// User preferences, not saved when they can't be (the reason being given in a notice)
+$preferencesProblem = get_preferences_problem();
+$preferences = ($preferencesProblem === null) ? read_preferences() : [];
+if ($preferences === null) {
+	$preferencesProblem = PREFERENCES_INVALID_MESSAGE;
+	$preferences = [];
+}
+$theme = get_theme($preferences);
+$favorites = describe_favorites($preferences['favorites'] ?? []);
 $isConfigurationAvailable = getenv(ENV_PREFIX.'ENABLE_APACHE') !== false;
 $requestHost = get_request_host();
 $requestPort = get_request_port();
@@ -585,15 +604,8 @@ foreach (scandir(__DIR__) ?: [] as $entry) {
 	}
 }
 natcasesort($projects);
-$projectsView = (count($projects) > 0) ? get_projects_view() : DEFAULT_PROJECTS_VIEW;
+$projectsView = (count($projects) > 0) ? get_projects_view($preferences, count($favorites) > 0) : DEFAULT_PROJECTS_VIEW;
 $isTreeView = ($projectsView === 'tree');
-// Favorite projects, shown first in the root folders view; without stars when they can't be used, with the reason in a notice
-$favoritesProblem = get_favorites_problem();
-$favoritePaths = ($favoritesProblem === null) ? read_favorites() : [];
-if ($favoritePaths === null) {
-	$favoritesProblem = FAVORITES_INVALID_MESSAGE;
-}
-$favorites = describe_favorites($favoritePaths ?? []);
 $projectsWebServer = (count($enabledWebServers) > 0) ? $enabledWebServers[0] : null;
 foreach ($enabledWebServers as $webServer) {
 	if (count(array_filter(array_column($webServer['entries'], 'is_current'))) > 0) {
@@ -876,12 +888,7 @@ if (isset($_GET['status'])) {
 		.tree-note { margin: 8px 10px 4px; color: var(--muted); font-size: 12px; }
 		.tree-note code { color: var(--text); }
 
-		/* Favorites: starred in the tree, shown first in the root folders view */
-		.roots, .favorites { display: flex; flex-direction: column; gap: 12px; }
-		.subhead { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .06em; line-height: 1.5; text-transform: uppercase; }
-		.subhead svg, .favorites-hint svg { color: var(--star); }
-		.subhead svg { fill: currentColor; }
-		.favorites-hint { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
+		/* Favorites: starred in the tree, shown in the favorites view */
 		.favorite { display: flex; align-items: center; gap: 4px; padding-right: 10px; transition: border-color .15s, box-shadow .15s, transform .15s; }
 		.favorite:not(.is-missing):hover { border-color: var(--hover-ring); box-shadow: var(--hover-shadow), inset 0 1px 0 var(--edge); transform: translateY(-1px); }
 		.favorite-link { display: flex; flex: 1 1 auto; align-items: center; gap: 14px; min-width: 0; padding: 12px 0 12px 16px; color: var(--text); text-decoration: none; }
@@ -934,6 +941,7 @@ if (isset($_GET['status'])) {
 			.wrap { gap: 24px; padding: 16px; }
 			.tree ul { margin-left: 12px; padding-left: 8px; }
 			.tree-url { display: none; }
+			.view-option { gap: 6px; padding: 0 8px; }
 		}
 		@media (prefers-reduced-motion: reduce) {
 			a.card { transition: none; }
@@ -983,7 +991,7 @@ if (isset($_GET['status'])) {
 		}
 	</style>
 </head>
-<body>
+<body<?= ($preferencesProblem === null) ? ' data-save-preferences' : '' ?>>
 <div class="wrap<?= $isTreeView ? ' is-tree-view' : '' ?>">
 	<aside class="side">
 		<div class="brand">
@@ -1038,7 +1046,7 @@ if (isset($_GET['status'])) {
 
 		<div class="theme">
 			<span id="theme-label">Theme</span>
-			<div class="theme-switch" role="group" aria-labelledby="theme-label" data-cookie="<?= escape(THEME_COOKIE) ?>" data-cookie-max-age="<?= THEME_COOKIE_MAX_AGE_SECONDS ?>" data-default-theme="<?= escape(DEFAULT_THEME) ?>">
+			<div class="theme-switch" role="group" aria-labelledby="theme-label">
 				<?php foreach (THEMES as $themeName => $themeOption): ?>
 					<button type="button" class="theme-option" data-theme="<?= escape($themeName) ?>" data-dark-media="<?= escape($themeOption['dark_media']) ?>" aria-pressed="<?= ($themeName === $theme) ? 'true' : 'false' ?>" aria-label="<?= escape($themeOption['label']) ?>" title="<?= escape($themeOption['label']) ?>"><?= render_icon($themeOption['icon'], 16) ?></button>
 				<?php endforeach; ?>
@@ -1052,6 +1060,9 @@ if (isset($_GET['status'])) {
 				Services configuration isn't available to PHP, so services and ports can't be listed.
 				Recreate the containers to pass it: <code>docker compose --env-file .env.local up -d</code>
 			</div>
+		<?php endif; ?>
+		<?php if ($preferencesProblem !== null): ?>
+			<p class="notice"><?= escape($preferencesProblem) ?></p>
 		<?php endif; ?>
 
 		<section aria-labelledby="projects-title" id="projects" data-base="<?= escape($projectsBaseUrl) ?>">
@@ -1070,9 +1081,10 @@ if (isset($_GET['status'])) {
 			</div>
 			<?php if (count($projects) > 0): ?>
 				<div class="projects-toolbar">
-					<div class="view-switch" role="group" aria-label="Projects view" data-cookie="<?= escape(PROJECTS_VIEW_COOKIE) ?>" data-default-view="<?= escape(DEFAULT_PROJECTS_VIEW) ?>">
+					<div class="view-switch" role="group" aria-label="Projects view" data-default-view="<?= escape(DEFAULT_PROJECTS_VIEW) ?>">
 						<?php foreach (PROJECTS_VIEWS as $viewName => $viewOption): ?>
-							<button type="button" class="view-option" data-view="<?= escape($viewName) ?>" aria-pressed="<?= ($viewName === $projectsView) ? 'true' : 'false' ?>"><?= render_icon($viewOption['icon'], 16) ?><?= escape($viewOption['label']) ?></button>
+							<?php // The favorites view is offered once there are favorites ?>
+							<button type="button" class="view-option" data-view="<?= escape($viewName) ?>" aria-pressed="<?= ($viewName === $projectsView) ? 'true' : 'false' ?>"<?= ($viewName === 'favorites' && count($favorites) === 0) ? ' hidden' : '' ?>><?= render_icon($viewOption['icon'], 16) ?><?= escape($viewOption['label']) ?></button>
 						<?php endforeach; ?>
 					</div>
 					<div class="tree-tools" id="tree-tools"<?= $isTreeView ? '' : ' hidden' ?>>
@@ -1081,40 +1093,30 @@ if (isset($_GET['status'])) {
 						<button type="button" class="text-button" id="tree-collapse">Collapse all</button>
 					</div>
 				</div>
-				<?php if ($favoritesProblem !== null): ?>
-					<p class="notice"><?= escape($favoritesProblem) ?></p>
-				<?php endif; ?>
 				<div class="card tree-card" id="projects-tree"<?= $isTreeView ? '' : ' hidden' ?>>
 					<div class="tree-scroll">
 						<p class="tree-message" id="tree-message">Searching for projects…</p>
 						<ul class="tree" id="tree-root"></ul>
 					</div>
-					<p class="tree-note"><span id="tree-count"></span>Folders with an <?= render_code_list(PROJECT_INDEX_FILES, 'or') ?>, up to <?= escape((string) PROJECTS_MAX_DEPTH) ?> levels below <code>html/</code>, skipping <?= render_code_list(PROJECTS_IGNORED_FOLDERS, 'and') ?>. Single subfolders are merged.<?= ($favoritesProblem === null) ? ' Starred projects are shown first in Root folders.' : '' ?></p>
+					<p class="tree-note"><span id="tree-count"></span>Folders with an <?= render_code_list(PROJECT_INDEX_FILES, 'or') ?>, up to <?= escape((string) PROJECTS_MAX_DEPTH) ?> levels below <code>html/</code>, skipping <?= render_code_list(PROJECTS_IGNORED_FOLDERS, 'and') ?>. Single subfolders are merged.<?= ($preferencesProblem === null) ? ' Starred projects are shown in the Favorites view.' : '' ?></p>
 					<p class="sr-only" aria-live="polite" id="tree-live"></p>
 				</div>
-				<div class="roots" id="projects-roots"<?= $isTreeView ? ' hidden' : '' ?>>
-					<?php if ($favoritesProblem === null): ?>
-						<?php // Favorite cards are rendered by the page, which also renders them again once a star is clicked ?>
-						<div class="favorites" id="favorites" data-favorites="<?= escape((string) json_encode($favorites, JSON_RESPONSE_FLAGS)) ?>"<?= (count($favorites) > 0) ? '' : ' hidden' ?>>
-							<h2 class="subhead"><?= render_icon('star', 14) ?>Favorites</h2>
-							<div class="grid" id="favorites-grid"></div>
-							<h2 class="subhead">Root folders</h2>
-						</div>
-						<p class="favorites-hint" id="favorites-hint"<?= (count($favorites) > 0) ? ' hidden' : '' ?>><?= render_icon('star', 16) ?>Star projects in the Tree view to keep them here.</p>
-					<?php endif; ?>
-					<div class="grid">
-						<?php foreach ($projects as $project): ?>
-							<?php $projectUrl = $projectsBaseUrl.rawurlencode($project).'/'; ?>
-							<a class="card project" href="<?= escape($projectUrl) ?>" data-project="<?= escape($project) ?>">
-								<span class="icon icon-projects"><?= render_icon('folder') ?></span>
-								<span class="project-text">
-									<span class="project-name"><?= escape($project) ?></span>
-									<span class="project-url"><?= escape(format_url($projectUrl)) ?></span>
-								</span>
-								<span class="arrow"><?= render_icon('arrow', 18) ?></span>
-							</a>
-						<?php endforeach; ?>
-					</div>
+				<?php if ($preferencesProblem === null): ?>
+					<?php // Favorite cards are rendered by the page, which renders them again once a star is clicked ?>
+					<div class="grid" id="projects-favorites" data-favorites="<?= escape((string) json_encode($favorites, JSON_RESPONSE_FLAGS)) ?>"<?= ($projectsView === 'favorites') ? '' : ' hidden' ?>></div>
+				<?php endif; ?>
+				<div class="grid" id="projects-roots"<?= ($projectsView === 'roots') ? '' : ' hidden' ?>>
+					<?php foreach ($projects as $project): ?>
+						<?php $projectUrl = $projectsBaseUrl.rawurlencode($project).'/'; ?>
+						<a class="card project" href="<?= escape($projectUrl) ?>" data-project="<?= escape($project) ?>">
+							<span class="icon icon-projects"><?= render_icon('folder') ?></span>
+							<span class="project-text">
+								<span class="project-name"><?= escape($project) ?></span>
+								<span class="project-url"><?= escape(format_url($projectUrl)) ?></span>
+							</span>
+							<span class="arrow"><?= render_icon('arrow', 18) ?></span>
+						</a>
+					<?php endforeach; ?>
 				</div>
 			<?php else: ?>
 				<p class="empty">No project in the HTML folder yet.</p>
@@ -1232,6 +1234,34 @@ if (isset($_GET['status'])) {
 			}, 5000);
 		}
 
+		// Preferences (theme, projects view, favorites) are saved in a file of the environment, so that they are the same for every browser and port.
+		// The page answers with the favorites.
+		var canSavePreferences = document.body.hasAttribute('data-save-preferences');
+
+		function savePreferences(change) {
+			return fetch('?preferences', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(change), cache: 'no-store'})
+				.then(function (response) {
+					return response.json().then(function (result) {
+						if (!response.ok || !result.favorites) {
+							throw new Error(result.error || 'HTTP ' + response.status);
+						}
+
+						return result;
+					}, function () {
+						throw new Error('HTTP ' + response.status);
+					});
+				});
+		}
+
+		// The theme and the projects view change at once, a failure to save them is reported
+		function savePreference(change, name) {
+			if (canSavePreferences) {
+				savePreferences(change).catch(function (error) {
+					showError('Couldn\'t save the ' + name + ': ' + error.message);
+				});
+			}
+		}
+
 		// Project links follow the selected entry point (PHP version), in both views. data-project holds the project path below the HTML folder.
 		var projectsSection = document.getElementById('projects');
 		var tabs = Array.prototype.slice.call(document.querySelectorAll('.tab[data-base]'));
@@ -1254,7 +1284,7 @@ if (isset($_GET['status'])) {
 			});
 		});
 
-		// Projects view: root folders, or the tree of the folders holding a project, fetched once shown as searching the HTML folder takes up to a second
+		// Projects view: favorites, root folders, or the tree of the folders holding a project, fetched once shown as searching the HTML folder takes up to a second
 		var viewSwitch = document.querySelector('.view-switch');
 		if (viewSwitch !== null) {
 			var wrap = document.querySelector('.wrap');
@@ -1273,9 +1303,8 @@ if (isset($_GET['status'])) {
 			var arrowIcon = document.getElementById('icon-arrow').innerHTML;
 			var projectIcon = document.getElementById('icon-project').innerHTML;
 			var starIcon = document.getElementById('icon-star').innerHTML;
-			var favoritesBlock = document.getElementById('favorites');
-			var favoritesGrid = document.getElementById('favorites-grid');
-			var favoritesHint = document.getElementById('favorites-hint');
+			var favoritesGrid = document.getElementById('projects-favorites');
+			var favoritesOption = viewSwitch.querySelector('.view-option[data-view="favorites"]');
 			var favoritePaths = [];
 			var isTreeRequested = false;
 			var groups = [];
@@ -1349,7 +1378,8 @@ if (isset($_GET['status'])) {
 				return star;
 			};
 
-			// Favorite cards, in the order of the page that sent them; a folder that is no longer a project stays until it is removed
+			// Favorite cards, in the order of the page that sent them; a folder that is no longer a project stays until it is removed.
+			// The favorites view is offered once there are favorites, and left for the root folders once the last one is removed.
 			var renderFavorites = function (favorites) {
 				favoritePaths = favorites.map(function (favorite) { return favorite.path; });
 				favoritesGrid.textContent = '';
@@ -1367,8 +1397,10 @@ if (isset($_GET['status'])) {
 					}
 					card.appendChild(createStar(favorite.path));
 				});
-				favoritesBlock.hidden = (favorites.length === 0);
-				favoritesHint.hidden = (favorites.length > 0);
+				favoritesOption.hidden = (favorites.length === 0);
+				if (favorites.length === 0 && !favoritesGrid.hidden) {
+					selectView(viewSwitch.dataset.defaultView);
+				}
 				leaves.forEach(function (leaf) {
 					setStar(leaf.lastChild, favoritePaths.indexOf(leaf.lastChild.dataset.path) !== -1);
 				});
@@ -1382,20 +1414,9 @@ if (isset($_GET['status'])) {
 					return;
 				}
 				star.setAttribute('aria-busy', 'true');
-				fetch('?favorites', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: path, favorite: isFavorite}), cache: 'no-store'})
-					.then(function (response) {
-						return response.json().then(function (result) {
-							if (!response.ok || !result.favorites) {
-								throw new Error(result.error || 'HTTP ' + response.status);
-							}
-
-							return result.favorites;
-						}, function () {
-							throw new Error('HTTP ' + response.status);
-						});
-					})
-					.then(function (favorites) {
-						renderFavorites(favorites);
+				savePreferences({favorite: path, starred: isFavorite})
+					.then(function (result) {
+						renderFavorites(result.favorites);
 						liveFeedback.textContent = path + (isFavorite ? ' added to the favorites' : ' removed from the favorites');
 					})
 					.catch(function (error) {
@@ -1440,7 +1461,7 @@ if (isset($_GET['status'])) {
 						link.appendChild(createElement('span', 'tree-url project-url'));
 						link.appendChild(createIcon('arrow', arrowIcon));
 						updateProjectLink(link);
-						if (favoritesBlock !== null) {
+						if (favoritesGrid !== null) {
 							item.appendChild(createStar(path));
 						}
 						leaves.push(item);
@@ -1532,15 +1553,6 @@ if (isset($_GET['status'])) {
 				groups.forEach(function (button) { setExpanded(button, false); });
 			});
 			filter.addEventListener('input', applyFilter);
-			if (favoritesBlock !== null) {
-				favoritesGrid.addEventListener('click', function (event) {
-					var star = event.target.closest('.star');
-					if (star !== null) {
-						changeFavorite(star);
-					}
-				});
-				renderFavorites(JSON.parse(favoritesBlock.dataset.favorites));
-			}
 
 			// Tools and Databases go in a column on the right with the tree, as it takes the height of the screen
 			var showView = function (view) {
@@ -1548,7 +1560,10 @@ if (isset($_GET['status'])) {
 				viewOptions.forEach(function (option) {
 					option.setAttribute('aria-pressed', (option.dataset.view === view) ? 'true' : 'false');
 				});
-				rootsGrid.hidden = isTree;
+				rootsGrid.hidden = (view !== 'roots');
+				if (favoritesGrid !== null) {
+					favoritesGrid.hidden = (view !== 'favorites');
+				}
 				treeCard.hidden = !isTree;
 				treeTools.hidden = !isTree;
 				wrap.classList.toggle('is-tree-view', isTree);
@@ -1564,29 +1579,38 @@ if (isset($_GET['status'])) {
 				}
 			};
 
-			// The view is kept for the browser session (cookie without Max-Age), for every port of the host like the theme (removed for the default view)
+			var selectView = function (view) {
+				showView(view);
+				savePreference({projects_view: view}, 'projects view');
+			};
+
 			viewOptions.forEach(function (option) {
 				option.addEventListener('click', function () {
-					var view = option.dataset.view;
-					document.cookie = viewSwitch.dataset.cookie + '=' + view + '; Path=/; SameSite=Lax' + ((view === viewSwitch.dataset.defaultView) ? '; Max-Age=0' : '');
-					showView(view);
+					selectView(option.dataset.view);
 				});
 			});
+			if (favoritesGrid !== null) {
+				favoritesGrid.addEventListener('click', function (event) {
+					var star = event.target.closest('.star');
+					if (star !== null) {
+						changeFavorite(star);
+					}
+				});
+				renderFavorites(JSON.parse(favoritesGrid.dataset.favorites));
+			}
 			if (!treeCard.hidden) {
 				loadTree();
 			}
 		}
 
-		// Theme switch: the dark theme stylesheet follows the chosen option, kept in a cookie for every port of the host (removed for the default one)
+		// Theme switch: the dark theme stylesheet follows the chosen option, saved with the other preferences
 		var darkTheme = document.getElementById('dark-theme');
 		var themeSwitch = document.querySelector('.theme-switch');
 		var themeOptions = Array.prototype.slice.call(themeSwitch.querySelectorAll('.theme-option'));
 		themeOptions.forEach(function (option) {
 			option.addEventListener('click', function () {
-				var theme = option.dataset.theme;
-				var maxAge = (theme === themeSwitch.dataset.defaultTheme) ? 0 : themeSwitch.dataset.cookieMaxAge;
 				darkTheme.media = option.dataset.darkMedia;
-				document.cookie = themeSwitch.dataset.cookie + '=' + theme + '; Path=/; Max-Age=' + maxAge + '; SameSite=Lax';
+				savePreference({theme: option.dataset.theme}, 'theme');
 				themeOptions.forEach(function (otherOption) {
 					otherOption.setAttribute('aria-pressed', (otherOption === option) ? 'true' : 'false');
 				});

@@ -39,7 +39,7 @@ This repository is a Docker environment to **develop and test iTop** (and other 
 | `build/` | Dockerfiles (`php`, `apache`, `nginx`, `script-server`) | yes |
 | `build/default_configuration/` | Default configuration of every service, copied to `conf/` | yes |
 | `conf/` | Live configuration mounted in the containers | **no** |
-| `data/` | Persistent data: databases, dumps, Mailpit, Xdebug outputs, Script Server scripts, dashboard favorites | partly (folder placeholders and Script Server scripts) |
+| `data/` | Persistent data: databases, dumps, Mailpit, Xdebug outputs, Script Server scripts, dashboard preferences | partly (folder placeholders and Script Server scripts) |
 | `html/` | **The users' web applications** (iTop clones...), mounted in web servers and PHP containers | **no**, except `index.php` (dashboard) and `phpinfo.php` |
 | `addons/dashboard/` | Dashboard assets (fonts), mounted read-only at `/opt/docker-environment/dashboard` | yes |
 | `addons/chrome_extension/` | Browser extension (Chrome and Firefox) setting the `X-PHP-Version` header | yes |
@@ -58,7 +58,7 @@ These rules apply to every feature:
   - Their fallback in `docker-compose.yml` is always `0`, whatever `.env` says: a service only runs when the configuration enables it, and `.env` holds the recommended values (e.g. `ENABLE_APACHE=1`). A new service therefore stays off for an existing installation until `auto-update.sh` adds its flag to `.env.local`.
 - **Host ports are configurable** (`*_PORT*` variables) because they may already be used on the host. A value can be a port (`81`) or an address and a port (`127.0.0.1:81`).
 - **`conf/` is a copy of `build/default_configuration/`, overwritten at every update** (`cp -R` in `auto-update.sh`). A change meant for everyone goes in `build/default_configuration/`; a change made only in `conf/` is lost on the next update.
-- **`data/` must survive updates and container rebuilds** (databases, mails, dumps, profiles, dashboard favorites).
+- **`data/` must survive updates and container rebuilds** (databases, mails, dumps, profiles, dashboard preferences).
 - **Files created by containers belong to the host user**: images remap `www-data` / `nginx` to `UID` / `GID` (default 1000).
 - **Line endings**: `.sh` files are LF (`.gitattributes`), and `.env` files edited on Windows may be CRLF, so scripts reading them strip `\r`.
 
@@ -198,26 +198,26 @@ These rules apply to every feature:
 
 - It lives in `html/` **by design** (whitelisted in `html/.gitignore`), even though an update may overwrite a user's own `html/index.php`.
 - It reads only the `DOCKER_ENV_*` variables of the `x-dashboard-env` block, each named after the `.env` variable it carries.
-- **Projects** are shown in one of two views, chosen with a switch:
+- **Projects** are shown in one of three views, chosen with a switch, in this order:
+  - **Favorites**: the starred projects, as cards with a star to remove them, sorted by project name (last folder) then by path. Offered only when there are favorites; removing the last one goes back to the root folders view;
   - **Root folders** (default): the first-level folders of `html/`, as cards;
   - **Tree**: because applications are often deeper than the first level (`itop/core-branches/<branch>`), the folders holding a project, with a filter and expand/collapse buttons. A project is a folder with an `index.php` or `index.html`, searched for up to 6 levels below `html/` (`PROJECTS_MAX_DEPTH`), without looking inside a project nor in the dependency folders `vendor`, `lib` and `node_modules` (their demos and docs aren't projects). A folder with a single subfolder is merged with it (`behat/behat-for-itop/web`). In this view, Tools and Databases move to a column on the right, so that they stay visible next to the tree, which takes the height of the screen.
-  - The chosen view is kept **for the browser session** in a cookie without expiry (`docker_env_projects_view`), shared by all ports of the host. It is read by PHP, so the page is displayed in the right layout at once.
-- **Favorites**: a star on each project of the tree view adds it to the favorites, shown first in the root folders view as cards with a star to remove them, sorted by project name (last folder) then by path.
-  - They are kept in `data/dashboard/favorites.json`, a JSON list of paths below `html/`, so that they survive updates and are shared by every browser, host name and port. `data/dashboard` is mounted in the PHP containers at `/opt/docker-environment/dashboard-data` and versioned empty (its `.gitignore`), so that it belongs to the host user.
-  - A star sends `POST ?favorites` with `{"path": "...", "favorite": true|false}`; the page locks the file, changes it and returns the new list, and the star only changes once it is saved (a failure is shown in a message).
-  - A favorite whose folder no longer holds a project stays listed as "Not found" until it is removed.
-  - Without the mount (containers not recreated), with a folder PHP can't write in, or with a file that isn't a JSON list, there are no stars and a notice explains what to do; such a file is never overwritten.
+- **Favorites**: a star on each project of the tree view adds it to the favorites; a favorite whose folder no longer holds a project stays listed as "Not found" until it is removed.
+- **User preferences** (theme, projects view, favorites) are kept in `data/dashboard/preferences.json`, a JSON object (`theme`, `projects_view`, `favorites` as a list of paths below `html/`), so that they survive updates and are the same for every browser, host name and port. They are read by PHP, so the page is displayed in the right theme and layout at once.
+  - `data/dashboard` is mounted in the PHP containers at `/opt/docker-environment/dashboard-data` and versioned empty (its `.gitignore`), so that it belongs to the host user.
+  - Each change sends `POST ?preferences` with one change: `{"theme": "..."}`, `{"projects_view": "..."}` or `{"favorite": "<path>", "starred": true|false}`; the page locks the file, changes it and returns the favorites. The theme and the view change at once, a star only once it is saved; a failure is shown in a message.
+  - Without the mount (containers not recreated), with a folder PHP can't write in, or with a file that isn't a JSON object whose favorites are a list of paths, a notice explains what to do, the defaults are used and there are no stars; such a file is never overwritten.
 - Requirements:
   - **single self-contained PHP file**, compatible with **PHP 7.4**, with no Composer dependency;
   - **works offline**: no CDN or external request; assets (Geist fonts, SIL OFL) come from `addons/dashboard`, served by `index.php?font=`;
   - **never receives a secret**: `DB_ROOT_PASSWORD`, `COMBODO_SMTP_TEST_PASSWORD` and the like must not be added to `x-dashboard-env`;
-  - **writes only the favorites file**, through `?favorites`, which accepts only JSON `POST` requests (a page of another site can't send one without a CORS preflight, which the dashboard doesn't answer) and only adds a folder of `html/` holding a project;
+  - **writes only the preferences file**, through `?preferences`, which accepts only JSON `POST` requests (a page of another site can't send one without a CORS preflight, which the dashboard doesn't answer) and only adds a folder of `html/` holding a project;
   - **never waits on a service to display**: a stopped container takes about 4 s to fail (name resolution), so statuses are fetched by the browser, one request per service, through `?status=<host>:<port>`, which only accepts the services shown on the page;
   - **never waits on the projects tree either**: searching `html/` takes about 0.3 s, up to more than a second right after a start, so the tree is fetched by the browser through `?projects`, only when the tree view is shown;
   - **reflects any configuration**: Apache, nginx or both (project tabs follow the server serving the page), custom ports including address bindings, access through `localhost` or another host (WSL IP), new PHP versions discovered from their port name;
   - still lists the projects when the configuration isn't passed yet, with a notice explaining how to recreate the containers;
-  - light, dark and system themes; the choice is kept in a cookie (`docker_env_theme`) because cookies are shared by all ports of a host, unlike `localStorage`;
-  - laid out for a 16:9 screen: on a 1920×1080 screen minus the browser bars (about 1920×940), the projects (with a few rows of favorites), Tools and Databases fit without scrolling in both views, the entry points may come below; it stays usable without horizontal scrolling down to 320 px;
+  - light, dark and system themes;
+  - laid out for a 16:9 screen: on a 1920×1080 screen minus the browser bars (about 1920×940), the projects, Tools and Databases fit without scrolling in every view, the entry points may come below; it stays usable without horizontal scrolling down to 320 px;
   - accessible: statuses are given in text, not only by color; copy buttons report failures;
   - UI text in English; every value printed is escaped with `escape()`.
 
