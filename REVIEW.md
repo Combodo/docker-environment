@@ -48,6 +48,8 @@ Most features are declared in several places. When a change touches one of them,
 - **Offline**: no URL to another host; assets come from `addons/dashboard` through `?font=`.
 - **Never slowed by a service**: no connection or DNS lookup to a service while rendering the page. Statuses are fetched by the browser, one request per service, through `?status=<host>:<port>`.
 - **`?status=` accepts only the services shown on the page** (whitelist). It must not become a way to probe arbitrary hosts or ports from the Docker network.
+- **The projects tree stays bounded and on demand**: `?projects` takes no parameter, only lists folder names below `html/` (never reads a file), stops at a project, at `PROJECTS_MAX_DEPTH` and at the `vendor`, `lib` and `node_modules` folders, and is only fetched when the tree view is shown. Don't render the tree in PHP while displaying the page: searching `html/` can take more than a second.
+- **`?preferences` is the dashboard's only write**: JSON `POST` only (no form nor `GET`, so that another site can't send it without a CORS preflight), one change per request with a known theme or view, a favorite added only if it is a relative path without empty, `.` or `..` folder nor control character that holds an `index.php` or `index.html` below `html/`; it writes only `data/dashboard/preferences.json` under `flock`, and never overwrites a file that isn't a JSON object whose favorites are a list of paths.
 - Every value printed goes through `escape()`, including values coming from environment variables and `$_SERVER`.
 - Reads configuration only from `DOCKER_ENV_*` variables.
 - Test the configurations it must reflect:
@@ -57,8 +59,10 @@ Most features are declared in several places. When a change touches one of them,
   - a new version port (for example `DOCKER_ENV_APACHE_PORT_86`) shown without code change;
   - no `DOCKER_ENV_*` variable at all (containers not recreated): projects still listed, notice shown;
   - a stopped service: page displays at once, the service ends up "down".
-- Light, dark and system themes, the choice kept in the `docker_env_theme` cookie.
-- Layout: no scrolling at about 1920×940, no horizontal scrolling down to 320 px.
+- Light, dark and system themes, the choice kept in `data/dashboard/preferences.json` (same theme on another port).
+- The three projects views (favorites, root folders, tree), the choice kept in `data/dashboard/preferences.json`; in the tree view, Tools and Databases in a column on the right, back under the projects with the other views.
+- Favorites: star and unstar in the tree and in the favorites view, the favorites view offered only when there are favorites and left for the root folders once the last one is removed, links following the PHP tab, a favorite whose folder was removed shown as "Not found", and the notice when the containers weren't recreated (no mount), when `data/dashboard` isn't writable and when `preferences.json` isn't valid.
+- Layout: at about 1920×940, the projects, Tools and Databases fit without scrolling in every view (the entry points may come below); no horizontal scrolling down to 320 px.
 - Accessibility: status given in text, not only by color; copy buttons report failures; interactive elements reachable with the keyboard.
 - No PHP notice or warning (PHP displays them on the page) and no browser console error.
 
@@ -110,7 +114,10 @@ Settled, don't reopen them in a review:
 - **No silent PHP fallback in automatic mode**: without the `X-PHP-Version` header, a request fails rather than runs a PHP version the user didn't choose. Don't ask to add a fallback to Apache; its unclear error message is accepted, and nginx's fallback to `php82` is a [known gap](addons/documentation/known_gaps.md#web-servers).
 - **`ENABLE_*` fallbacks are `0` in `docker-compose.yml`**, even when `.env` enables the service: a service only runs when the configuration enables it, `.env` holds the recommended values. Don't ask to align them (see [AGENTS.md](AGENTS.md#configuration-model)).
 - **Dashboard statuses are fetched by the browser** rather than probed in parallel by PHP: simpler to maintain, and the page never waits.
-- **Dashboard theme is kept in a cookie**, not `localStorage`, so that it is shared by all the ports of a host.
+- **Dashboard preferences (theme, projects view, favorites) are all kept in one file**, `data/dashboard/preferences.json`, written by the dashboard: not in MariaDB or MySQL (the dashboard would need the root password, which it must never receive, and a running database), nor in cookies or `localStorage` (lost with them, different for each browser and host name, and `localStorage` for each port), nor in a PHP session (each PHP version has its own container and sessions). The view isn't reset when the browser closes anymore: it is a preference like the others.
+- **Favorites are a view of their own**, offered only when there are some, rather than shown above the root folders: both together made the page too busy.
+- **The entry points may come below the first screen** at about 1920×940, in every view: the projects view switch takes the room, and the entry points are the least needed part of the page.
+- **The projects tree skips `vendor`, `lib` and `node_modules`**: a project inside such a folder isn't listed. Accepted, as these folders mostly hold the demos, docs and coverage reports of dependencies.
 - **Script Server deploy runner writes in `html/`** (the mount is writable) and may delete a folder's contents when asked: it is deliberate, as long as the path stays confined to `/host_html`.
 - **Deploy runner only offers Combodo's branches** (`Combodo/iTop` on GitHub): forks and local branches are out of scope. An existing clone is never trusted: its remotes and local commits are ignored in favor of the official branch.
 - **Unlock and CRON runners keep their code simple**: the instance and the PHP version come from the runners' lists, so they aren't validated (nor the configuration file checked for symbolic links). It's a development environment and no data is at stake.
