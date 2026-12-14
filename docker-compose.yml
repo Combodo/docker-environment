@@ -25,6 +25,7 @@ x-dashboard-env: &dashboard-env
   DOCKER_ENV_ENABLE_SCRIPT_SERVER: ${ENABLE_SCRIPT_SERVER:-0}
   DOCKER_ENV_ENABLE_KCACHE_GRIND: ${ENABLE_KCACHE_GRIND:-0}
   DOCKER_ENV_ENABLE_WEB_SVN: ${ENABLE_WEB_SVN:-0}
+  DOCKER_ENV_ENABLE_WEBHOOK: ${ENABLE_WEBHOOK:-0}
   DOCKER_ENV_APACHE_PORT_AUTO: ${APACHE_PORT_AUTO:-88}
   DOCKER_ENV_APACHE_PORT_443: ${APACHE_PORT_443:-443}
   DOCKER_ENV_APACHE_PORT_74: ${APACHE_PORT_74:-74}
@@ -330,6 +331,26 @@ services:
     restart: unless-stopped
     deploy:
       replicas: ${ENABLE_WEB_SVN:-0}
+
+  # Restarts the environment from the dashboard. No host port: only reachable from the containers, through the dashboard
+  webhook:
+    build:
+      dockerfile: webhook
+      context: ./build
+    container_name: webhook
+    restart: unless-stopped
+    volumes:
+      - ${CONF_FOLDER}/webhook:/etc/webhook:ro
+      # For running Docker Compose on the host
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Docker Compose, in the host's version, downloaded by the restart script and shared with the container running it
+      - webhook_compose_plugins:/root/.docker/cli-plugins
+    deploy:
+      replicas: ${ENABLE_WEBHOOK:-0}
+
+volumes:
+  webhook_compose_plugins:
+    name: docker_environment_webhook_compose_plugins
 
 networks:
   shared:

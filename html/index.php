@@ -5,7 +5,8 @@
  * Shows what the Docker environment provides and where to reach it:
  * - the PHP version running this page,
  * - the projects of the HTML folder, as its root folders or as a tree of the folders holding a project, with links for each web server entry point (PHP version),
- * - the tools, databases and web server entry points, with their reachability.
+ * - the tools, databases and web server entry points, with their reachability,
+ * - a button restarting the environment (docker compose up) through the webhook container, when enabled.
  *
  * Services configuration comes from the DOCKER_ENV_* variables that docker-compose.yml passes to the PHP containers.
  * Fonts come from addons/dashboard/fonts, mounted in the PHP containers and served by this page (?font=...) so it works offline.
@@ -25,6 +26,13 @@ const WEB_SERVER_HTTPS_PORT = 443;
 const PHP_FPM_PORT = 9000;
 const DATABASE_PORT = 3306;
 const MAILPIT_CONTAINER_SMTP_PORT = 1025;
+// Webhook container restarting the environment, only reachable from the containers (no host port)
+const WEBHOOK_HOST = 'webhook';
+const WEBHOOK_PORT = 9000;
+// Restarting may first download Docker Compose (once for each version)
+const WEBHOOK_TIMEOUT_SECONDS = 120;
+// Header the page sends to restart the environment: a cross-site request can't send it without a CORS preflight, which is never allowed
+const RESTART_HEADER = 'X-Docker-Env-Restart';
 const ASSETS_FOLDER = '/opt/docker-environment/dashboard';
 const FONTS = ['sans' => 'Geist-Variable.woff2', 'mono' => 'GeistMono-Variable.woff2'];
 const FONTS_CACHE_SECONDS = 604800;
@@ -192,6 +200,90 @@ function serve_status($probe, array $allowedProbes): void
 	echo json_encode(['status' => probe_service($probe)]);
 }
 
+function send_json(array $data, int $httpCode = 200): void
+{
+	http_response_code($httpCode);
+	header('Content-Type: application/json');
+	header('Cache-Control: no-store');
+	echo json_encode($data);
+}
+
+/**
+ * @param string $hook Hook ID, as in conf/webhook/hooks.json
+ *
+ * @return array{0: int, 1: string} HTTP status (0 if the webhook couldn't be reached) and output of the hook command
+ */
+function call_webhook(string $hook, bool $post): array
+{
+	$curl = curl_init('http://'.WEBHOOK_HOST.':'.WEBHOOK_PORT.'/hooks/'.$hook);
+	curl_setopt_array($curl, [
+		CURLOPT_RETURNTRANSFER => true,
+		CURLOPT_TIMEOUT => WEBHOOK_TIMEOUT_SECONDS,
+		CURLOPT_POST => $post,
+	]);
+	if ($post) {
+		curl_setopt($curl, CURLOPT_POSTFIELDS, '');
+	}
+	$output = curl_exec($curl);
+
+	return ($output === false) ? [0, ''] : [(int) curl_getinfo($curl, CURLINFO_RESPONSE_CODE), trim((string) $output)];
+}
+
+/**
+ * Starts the restart of the environment (docker compose --env-file .env.local up -d) and sends whether it started, as JSON.
+ * With the "force" POST parameter set to "1", every container is recreated (--force-recreate), even if its configuration didn't change.
+ */
+function serve_restart(): void
+{
+	if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !isset($_SERVER['HTTP_'.strtoupper(str_replace('-', '_', RESTART_HEADER))])) {
+		send_json(['message' => 'The restart must be started from the dashboard.'], 403);
+
+		return;
+	}
+	$force = $_POST['force'] ?? '0';
+	if ($force !== '0' && $force !== '1') {
+		send_json(['message' => 'Invalid "force" parameter, expected 0 or 1.'], 400);
+
+		return;
+	}
+
+	// One hook for each mode: no value of the request reaches the webhook
+	[$httpCode, $output] = call_webhook(($force === '1') ? 'restart-environment-force' : 'restart-environment', true);
+	if ($httpCode === 200) {
+		send_json(['message' => $output]);
+	} elseif ($httpCode === 0) {
+		send_json(['message' => 'The webhook container can\'t be reached: check that it is running.'], 502);
+	} else {
+		send_json(['message' => ($output !== '') ? $output : 'The webhook failed (HTTP '.$httpCode.').'], 500);
+	}
+}
+
+/**
+ * Sends the state of the last restart as JSON: "none", "running" or "exited" with its exit code, and the end of its output
+ */
+function serve_restart_status(): void
+{
+	[$httpCode, $output] = call_webhook('restart-environment-status', false);
+	if ($httpCode !== 200) {
+		send_json(['message' => ($httpCode === 0) ? 'The webhook container can\'t be reached.' : 'The webhook failed (HTTP '.$httpCode.').'], 502);
+
+		return;
+	}
+
+	$lines = explode("\n", $output, 2);
+	$state = trim($lines[0]);
+	$details = ['state' => $state, 'output' => $lines[1] ?? ''];
+	if (preg_match('/^exited (\d+)$/', $state, $matches) === 1) {
+		$details['state'] = 'exited';
+		$details['exit_code'] = (int) $matches[1];
+	} elseif ($state !== 'none' && $state !== 'running') {
+		send_json(['message' => 'Unexpected answer from the webhook: '.$state], 502);
+
+		return;
+	}
+	send_json($details);
+}
+
 function is_https_request(): bool
 {
 	return !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
@@ -265,6 +357,7 @@ function render_icon(string $name, int $size = 20): string
 		'search' => '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
 		'chevron' => '<path d="M9 6l6 6-6 6"/>',
 		'star' => '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+		'restart' => '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
 	];
 
 	return '<svg aria-hidden="true" width="'.$size.'" height="'.$size.'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'.$paths[$name].'</svg>';
@@ -694,10 +787,28 @@ foreach ($tools as $tool) {
 		$disabledServices[] = ['label' => $tool['label'], 'env' => $tool['env']];
 	}
 }
+$isWebhookEnabled = is_service_enabled('WEBHOOK');
+if ($isWebhookEnabled) {
+	$healthItems[] = ['label' => 'Webhook', 'hint' => WEBHOOK_HOST, 'probes' => [WEBHOOK_HOST.':'.WEBHOOK_PORT]];
+} else {
+	$disabledServices[] = ['label' => 'Webhook', 'env' => 'ENABLE_WEBHOOK'];
+}
 
 // Status of a service, fetched by the page for each one once displayed: a stopped service takes about 4 s to fail (name resolution)
 if (isset($_GET['status'])) {
 	serve_status($_GET['status'], array_merge(...array_column($healthItems, 'probes')));
+	exit;
+}
+
+// Restart of the environment, through the webhook container
+if (isset($_GET['restart']) || isset($_GET['restart_status'])) {
+	if (!$isWebhookEnabled) {
+		send_json(['message' => 'The webhook is disabled, set ENABLE_WEBHOOK=1 in .env.local.'], 404);
+	} elseif (isset($_GET['restart'])) {
+		serve_restart();
+	} else {
+		serve_restart_status();
+	}
 	exit;
 }
 ?>
@@ -829,6 +940,16 @@ if (isset($_GET['status'])) {
 		.services .hint { color: var(--muted); font: 12px var(--mono); }
 		.disabled { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); }
 		.disabled-title { font-size: 12px; }
+		.restart { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+		.restart-button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--gradient); color: #fff; font: 600 14px var(--font); cursor: pointer; box-shadow: 0 6px 20px rgba(219, 39, 119, .35); }
+		.restart-button:hover { filter: brightness(1.08); }
+		.restart-button:disabled { box-shadow: none; cursor: progress; opacity: .6; }
+		.restart-option { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; cursor: pointer; }
+		.restart-option .nowrap { white-space: nowrap; }
+		.restart-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+		.restart-status { margin: 0; font-size: 13px; white-space: normal; }
+		.restart-status[hidden] { display: none; }
+		.restart-output { width: 100%; max-height: 180px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--muted); font: 12px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 		.compose { color: var(--muted); font: 12px var(--mono); }
 		.compose code { color: var(--text); }
 		.compose code span { white-space: nowrap; }
@@ -1042,7 +1163,16 @@ if (isset($_GET['status'])) {
 			<?php endif; ?>
 		</div>
 
-		<div class="compose">Changed .env.local? Run<br><code><span>docker compose</span> <span>--env-file .env.local</span> <span>up -d</span></code></div>
+		<?php if ($isWebhookEnabled): ?>
+			<div class="restart">
+				<button type="button" class="restart-button" id="restart-button" data-confirm="Restart the environment with docker compose up? Containers whose configuration changed are recreated, which interrupts what they are running." data-confirm-force="Recreate every container of the environment (docker compose up --force-recreate)? Every service, databases included, is interrupted for a moment."><?= render_icon('restart', 18) ?>Restart environment</button>
+				<label class="restart-option"><input type="checkbox" id="restart-force"><span>Recreate every container <span class="nowrap">(applies conf/ changes)</span></span></label>
+				<p class="status restart-status" id="restart-status" role="status" hidden><span class="dot"></span><span class="restart-message"></span></p>
+				<pre class="restart-output" id="restart-output" hidden></pre>
+			</div>
+		<?php endif; ?>
+
+		<div class="compose">Changed .env.local? <?= $isWebhookEnabled ? 'Restart the environment, or run' : 'Run' ?><br><code><span>docker compose</span> <span>--env-file .env.local</span> <span>up -d</span></code></div>
 
 		<div class="theme">
 			<span id="theme-label">Theme</span>
@@ -1699,6 +1829,91 @@ if (isset($_GET['status'])) {
 					renderStatuses();
 				});
 		});
+
+		// Restart button: the webhook container runs docker compose up in a one-off container, whose result the page follows
+		// before reloading. The page itself may not answer meanwhile, as its containers can be recreated.
+		var restartButton = document.getElementById('restart-button');
+		var restartStatus = document.getElementById('restart-status');
+		var restartOutput = document.getElementById('restart-output');
+		var restartForce = document.getElementById('restart-force');
+		var RESTART_POLL_DELAY_MS = 2000;
+		var RESTART_TIMEOUT_MS = 300000;
+
+		function showRestart(status, message, output) {
+			restartStatus.hidden = false;
+			setStatusClass(restartStatus, status);
+			setStatusClass(restartStatus.querySelector('.dot'), status);
+			restartStatus.querySelector('.restart-message').textContent = message;
+			restartOutput.textContent = output;
+			restartOutput.hidden = (output === '');
+		}
+
+		function endRestart(status, message, output) {
+			showRestart(status, message, output);
+			restartButton.disabled = false;
+			restartForce.disabled = false;
+		}
+
+		function readJson(response) {
+			return response.json().catch(function () {
+				return {};
+			}).then(function (data) {
+				return {ok: response.ok, data: data};
+			});
+		}
+
+		// Any failure to answer is expected while the containers are recreated: polls again until the timeout
+		function pollRestart(startTime, lastError) {
+			if (Date.now() - startTime > RESTART_TIMEOUT_MS) {
+				endRestart('down', 'No result after ' + (RESTART_TIMEOUT_MS / 60000) + ' minutes' + (lastError ? ' (' + lastError + ')' : '') + '. Check the containers with docker compose ps.', '');
+
+				return;
+			}
+			setTimeout(function () {
+				fetch('?restart_status', {cache: 'no-store'}).then(readJson).then(function (result) {
+					var data = result.data;
+					if (!result.ok || data.state === 'running') {
+						pollRestart(startTime, result.ok ? lastError : data.message);
+					} else if (data.state === 'exited' && data.exit_code === 0) {
+						showRestart('up', 'Environment restarted, reloading the page…', '');
+						setTimeout(function () {
+							window.location.reload();
+						}, 1000);
+					} else if (data.state === 'exited') {
+						endRestart('down', 'The restart failed (exit code ' + data.exit_code + '):', data.output || '');
+					} else {
+						endRestart('down', 'The restart wasn\'t found, it may have been removed. Try again.', '');
+					}
+				}, function () {
+					pollRestart(startTime, lastError);
+				});
+			}, RESTART_POLL_DELAY_MS);
+		}
+
+		if (restartButton !== null) {
+			restartButton.addEventListener('click', function () {
+				var isForced = restartForce.checked;
+				if (!window.confirm(isForced ? restartButton.dataset.confirmForce : restartButton.dataset.confirm)) {
+					return;
+				}
+				restartButton.disabled = true;
+				restartForce.disabled = true;
+				showRestart('checking', (isForced ? 'Recreating every container…' : 'Restarting…') + ' services may not answer for a moment', '');
+				var headers = {};
+				headers['<?= RESTART_HEADER ?>'] = '1';
+				var body = new URLSearchParams();
+				body.append('force', isForced ? '1' : '0');
+				fetch('?restart', {method: 'POST', headers: headers, body: body, cache: 'no-store'}).then(readJson).then(function (result) {
+					if (result.ok) {
+						pollRestart(Date.now(), null);
+					} else {
+						endRestart('down', result.data.message || 'The restart couldn\'t be started.', '');
+					}
+				}, function () {
+					endRestart('down', 'The restart couldn\'t be started: the page didn\'t answer.', '');
+				});
+			});
+		}
 
 		// Copy buttons, with a fallback when the clipboard API isn't available (non secure context, e.g. WSL IP)
 		function copyText(text) {

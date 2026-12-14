@@ -149,6 +149,17 @@ Official build based on `bugy/script-server` image. 🐳 [Docker official image 
 #### Settings
 * `SCRIPT_SERVER_ITOP_INSTANCES_SEARCH_MAX_DEPTH` (default `6`): how many levels below the `html` folder the iTop instances are searched for the runners' lists. A higher value finds deeper instances but slows down the opening of the runners. Recreate the container after changing it (`docker compose --env-file .env.local up -d`).
 
+### Webhook
+Restarts the environment from the dashboard: its **Restart environment** button runs `docker compose --env-file .env.local up -d`, to apply a change of `.env.local` or start the stopped services without a terminal.\
+Check **Recreate every container** (`--force-recreate`) to also apply a change of a file of `conf/` (`php.ini`, virtual hosts...), which Compose doesn't detect: every service, databases included, is interrupted for a moment.\
+Build based on `almir/webhook` image. 🐳 [Docker image page](https://hub.docker.com/r/almir/webhook)
+
+> [!NOTE]
+> The first restart after a Docker Compose update downloads the same Compose version as the host's, so it needs Internet access and takes a few more seconds: another version would recreate every container.
+
+#### Default Listened Ports
+None, it is only reachable from the containers (through the dashboard). Disable it with `ENABLE_WEBHOOK=0`.
+
 ### kCacheGrind
 Web GUI to inspect Valgrind and Xdebug profiling reports.\
 Official build based on `nedix/kcachegrind` image. 🐳 [Docker official image page](https://hub.docker.com/r/nedix/kcachegrind)

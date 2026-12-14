@@ -1,0 +1,8 @@
+FROM almir/webhook:2.8.3
+
+# Docker CLI, to restart the environment through the Docker socket. Docker Compose is installed by restart_environment.sh,
+# in the version the host uses: another version would compute other configuration hashes and recreate every container.
+USER root
+RUN apk add --no-cache curl docker-cli
+
+CMD ["-hooks", "/etc/webhook/hooks.json", "-verbose"]

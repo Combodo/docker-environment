@@ -50,6 +50,7 @@ Most features are declared in several places. When a change touches one of them,
 - **`?status=` accepts only the services shown on the page** (whitelist). It must not become a way to probe arbitrary hosts or ports from the Docker network.
 - **The projects tree stays bounded and on demand**: `?projects` takes no parameter, only lists folder names below `html/` (never reads a file), stops at a project, at `PROJECTS_MAX_DEPTH` and at the `vendor`, `lib` and `node_modules` folders, and is only fetched when the tree view is shown. Don't render the tree in PHP while displaying the page: searching `html/` can take more than a second.
 - **`?preferences` is the dashboard's only write**: JSON `POST` only (no form nor `GET`, so that another site can't send it without a CORS preflight), one change per request with a known theme or view, a favorite added only if it is a relative path without empty, `.` or `..` folder nor control character that holds an `index.php` or `index.html` below `html/`; it writes only `data/dashboard/preferences.json` under `flock`, and never overwrites a file that isn't a JSON object whose favorites are a list of paths.
+- **`?restart` only accepts a `POST` with the `X-Docker-Env-Restart` header** (no cross-site trigger), and only runs fixed hooks (one per mode, `force` being `0` or `1`): no value of the request reaches the webhook.
 - Every value printed goes through `escape()`, including values coming from environment variables and `$_SERVER`.
 - Reads configuration only from `DOCKER_ENV_*` variables.
 - Test the configurations it must reflect:
@@ -87,6 +88,14 @@ Requirements are in [AGENTS.md](AGENTS.md#script-server). Scripts run with the D
 - A runner and its script stay in sync (option names, value formats such as `PHP 8.5` for PHP versions, defaults), and a script that is new or changed is committed even though `data/` is ignored (`git add -f` for a new file).
 - Test a deployment with: a new path, an existing instance, an existing Git clone (including one whose `origin` is a fork and one with local commits), with and without file and database deletion, `.` / `../x` / a symbolic link as path, a branch with a special character, and only nginx enabled.
 
+## Webhook
+
+Requirements are in [AGENTS.md](AGENTS.md#webhook-restart-from-the-dashboard).
+
+- No host port on the `webhook` service: only the dashboard reaches it, from the Docker network.
+- Compose never runs in the webhook container itself, but in the detached one-off container, with the project at its host path and the host's Compose version.
+- Test: a restart with nothing changed recreates nothing; a change of `.env.local` recreates only the containers it concerns and the page reloads; an invalid `.env.local` value shows Compose's error; a second click during a restart is refused; "Recreate every container" recreates them all (`Recreated` for each service); with `ENABLE_WEBHOOK=0`, no button and `?restart` answers `404`.
+
 ## Update procedure (`auto-update.sh`)
 
 - Test both installation types: Git clone and unzipped release.
@@ -103,6 +112,7 @@ Don't report these as issues, they are deliberate:
 - Mailpit accepts any SMTP authentication over plain connections.
 - Database TLS is optional (`require_secure_transport = OFF`) and certificates aren't verified (`ssl-verify-server-cert = false`, Adminer `'verify' => false`); the web server certificate is self-signed.
 - Script Server has no authentication and mounts the Docker socket, so it can run commands in the other containers.
+- The webhook mounts the Docker socket and has no authentication: it is only reachable from the containers, and only runs the fixed restart command.
 - Host ports listen on all interfaces by default; users can bind them to an address (`127.0.0.1:81`).
 
 ## Decisions already made
