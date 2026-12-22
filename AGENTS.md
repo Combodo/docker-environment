@@ -69,8 +69,9 @@ These rules apply to every feature:
 
 **Purpose:** run the applications with every PHP version supported by iTop, side by side.
 
-- One service per version: `php74`, `php80` to `php85` (container names `php7.4`, `php8.0`...), built from `build/php` with the version's official `php:X.Y-fpm` image and a compatible Xdebug version.
+- One service per version: `php74`, `php80` to `php86` (container names `php7.4`, `php8.0`...), built from `build/php` with the version's official `php:X.Y-fpm` image and a compatible Xdebug version.
 - Each container has: the extensions iTop needs (`gd`, `apcu`, `imap`, `mysqli`, `soap`, `zip`, `ldap`), Xdebug, Composer 2, `graphviz`, a MariaDB client and `msmtp`.
+- PHP 8.6 uses the current `install-php-extensions` installer with Xdebug 3.6.0alpha1, APCu 5.2.0 and `sirlouen/imap` 1.1.2: PHP 8.6 images no longer include PECL, and its PECL IMAP release does not compile against PHP 8.6.
 - Settings come from `conf/php/php.ini`, `xdebug.ini` and `client.cnf` (shared by all versions). Defaults favour development: all errors displayed, OPcache disabled, large limits.
 - They join the `default` and `shared` networks (`shared-network`), so other Compose projects can reach them.
 - Requirements:
@@ -82,7 +83,7 @@ These rules apply to every feature:
 **Purpose:** serve `html/` with a chosen PHP version, either by port or by request header.
 
 - **Apache** (enabled by default) and **nginx** are interchangeable. Both can run together only if their host ports differ (see `how_to.md`).
-- **One port per PHP version**, named after it: `74` → PHP 7.4, `80` → 8.0, ..., `85` → 8.5. The dashboard relies on this convention to deduce the version and the container (`86` → PHP 8.6 → `php86`).
+- **One port per PHP version**, named after it: `74` → PHP 7.4, `80` → 8.0, ..., `86` → 8.6. The dashboard relies on this convention to deduce the version and the container (`86` → PHP 8.6 → `php86`).
 - **Automatic mode**: port `88` (HTTP) and `443` (HTTPS, self-signed certificate in `certs/webserver`) pick the PHP container from the `X-PHP-Version` header (`84` → `php84`).
   - Without the header, a request must **fail rather than fall back** to a PHP version the user didn't choose, so that a developer never tests on PHP 8.2 while thinking they use another version.
   - Apache follows this rule: without the header it fails with `DNS lookup failure for: php` after about 8 s (documented in `troubleshooting.md`). The message is unclear, but accepted.
@@ -293,7 +294,7 @@ docker compose --env-file .env.local up -d --build
 
 # PHP code shipped by the environment runs on the oldest and newest versions
 docker exec php7.4 php -l /var/www/html/index.php
-docker exec php8.5 php -l /var/www/html/index.php
+docker exec php8.6 php -l /var/www/html/index.php
 
 # Entry points answer, by port and in automatic mode
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:81/

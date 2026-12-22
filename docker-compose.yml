@@ -35,6 +35,7 @@ x-dashboard-env: &dashboard-env
   DOCKER_ENV_APACHE_PORT_83: ${APACHE_PORT_83:-83}
   DOCKER_ENV_APACHE_PORT_84: ${APACHE_PORT_84:-84}
   DOCKER_ENV_APACHE_PORT_85: ${APACHE_PORT_85:-85}
+  DOCKER_ENV_APACHE_PORT_86: ${APACHE_PORT_86:-86}
   DOCKER_ENV_NGINX_PORT_AUTO: ${NGINX_PORT_AUTO:-88}
   DOCKER_ENV_NGINX_PORT_443: ${NGINX_PORT_443:-443}
   DOCKER_ENV_NGINX_PORT_74: ${NGINX_PORT_74:-74}
@@ -44,6 +45,7 @@ x-dashboard-env: &dashboard-env
   DOCKER_ENV_NGINX_PORT_83: ${NGINX_PORT_83:-83}
   DOCKER_ENV_NGINX_PORT_84: ${NGINX_PORT_84:-84}
   DOCKER_ENV_NGINX_PORT_85: ${NGINX_PORT_85:-85}
+  DOCKER_ENV_NGINX_PORT_86: ${NGINX_PORT_86:-86}
   DOCKER_ENV_MARIADB_PORT: ${MARIADB_PORT:-3306}
   DOCKER_ENV_MYSQL_PORT: ${MYSQL_PORT:-3307}
   DOCKER_ENV_ADMINER_PORT: ${ADMINER_PORT:-8080}
@@ -143,6 +145,15 @@ services:
         IMAGE: php:8.5-fpm-bookworm
         XDEBUG_VERSION: 3.4.5
 
+  php86:
+    <<: *default-php
+    container_name: php8.6
+    build:
+      <<: *default-php-build
+      args:
+        IMAGE: php:8.6-fpm-bookworm
+        XDEBUG_VERSION: 3.6.0alpha1
+
   apache:
     container_name: apache
     build:
@@ -161,6 +172,7 @@ services:
       - "${APACHE_PORT_83:-83}:83"
       - "${APACHE_PORT_84:-84}:84"
       - "${APACHE_PORT_85:-85}:85"
+      - "${APACHE_PORT_86:-86}:86"
     volumes:
       - ${CONF_FOLDER}/apache/httpd.conf:/usr/local/apache2/conf/httpd.conf
       - ${CONF_FOLDER}/apache/httpd-vhosts.conf:/usr/local/apache2/conf/extra/httpd-vhosts.conf
@@ -175,6 +187,7 @@ services:
 #      - php83
 #      - php84
 #      - php85
+#      - php86
     deploy:
       replicas: ${ENABLE_APACHE:-0}
 
@@ -196,6 +209,7 @@ services:
       - "${NGINX_PORT_83:-83}:83"
       - "${NGINX_PORT_84:-84}:84"
       - "${NGINX_PORT_85:-85}:85"
+      - "${NGINX_PORT_86:-86}:86"
     volumes:
       - ${CONF_FOLDER}/nginx:/etc/nginx/conf.d
       - ${CONF_FOLDER}/certs/webserver:/etc/nginx/certs
@@ -209,6 +223,7 @@ services:
 #      - php83
 #      - php84
 #      - php85
+#      - php86
     deploy:
       replicas: ${ENABLE_NGINX:-0}
 

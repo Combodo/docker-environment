@@ -34,6 +34,7 @@ Most features are declared in several places. When a change touches one of them,
 |---|---|
 | A feature or a behavior (added, removed or modified) | The matching section of `AGENTS.md` (purpose, requirements, checklists), this file if it changes a check or a decision already made, and the [known gaps](addons/documentation/known_gaps.md) if it fixes or reveals one |
 | A PHP version | Compose service, Apache and nginx ports, `httpd-vhosts.conf` and `app.conf` blocks, `.env`, `x-dashboard-env`, browser extension `php_version_installed`, readme ([checklist](AGENTS.md#add-a-php-version)) |
+| PHP 8.6's extension installer path | Build the PHP 8.6 image and confirm Xdebug, APCu, IMAP and the other required extensions load |
 | An entry point (port, virtual host, automatic mode) | **Both** `apache/httpd-vhosts.conf` and `nginx/app.conf`, the dashboard, the readme |
 | A service | `ENABLE_*` flag and ports in `.env` and compose, `x-dashboard-env` and `html/index.php` if users reach it, readme ([checklist](AGENTS.md#add-a-service)) |
 | A variable | Same name in compose, `.env` and, for the dashboard, `DOCKER_ENV_<same name>` in `x-dashboard-env` |
@@ -85,7 +86,7 @@ Requirements are in [AGENTS.md](AGENTS.md#script-server). Scripts run with the D
 - **No shell evaluation of values**: parameters and values read from a configuration file (database host or name...) never go through `bash -c`, `eval` or an unquoted expansion; `docker exec` is called directly with quoted arguments, and SQL identifiers are quoted.
 - **Prerequisites are checked first**: the containers and files needed are verified before the first change, not after files are replaced.
 - **Apache and nginx**: no hardcoded `apache` container; the script works when only nginx is enabled.
-- A runner and its script stay in sync (option names, value formats such as `PHP 8.5` for PHP versions, defaults), and a script that is new or changed is committed even though `data/` is ignored (`git add -f` for a new file).
+- A runner and its script stay in sync (option names, value formats such as `PHP 8.6` for PHP versions, defaults), and a script that is new or changed is committed even though `data/` is ignored (`git add -f` for a new file).
 - Test a deployment with: a new path, an existing instance, an existing Git clone (including one whose `origin` is a fork and one with local commits), with and without file and database deletion, `.` / `../x` / a symbolic link as path, a branch with a special character, and only nginx enabled.
 
 ## Webhook

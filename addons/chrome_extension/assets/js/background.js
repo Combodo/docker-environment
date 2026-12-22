@@ -4,7 +4,7 @@ const optionsDTO = {
     php_version: '82',
     url_filter: 'localhost',
     enabled: 'true',
-    php_version_installed: '{"74":"7.4","80":"8.0","81":"8.1","82":"8.2","83":"8.3","84":"8.4","85":"8.5"}'
+    php_version_installed: '{"74":"7.4","80":"8.0","81":"8.1","82":"8.2","83":"8.3","84":"8.4","85":"8.5","86":"8.6"}'
 };
 
 // update badge from stored options
@@ -84,4 +84,3 @@ async function readOptionsFromLocalStorage(options) {
     options.php_version_installed = JSON.parse(options.php_version_installed);
     return options;
 }
-
