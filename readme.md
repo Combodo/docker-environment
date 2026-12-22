@@ -51,6 +51,7 @@ The containers in charge of serving the web pages.
 * `74` Serve pages based on PHP 7.4.
 * `80` Serve pages based on PHP 8.0.
 * `81` Serve pages based on PHP 8.1.
+* `86` Serve pages based on PHP 8.6.
 * etc... (depending on the number of PHP versions you have, until 88 😬)
 
 #### Automatic Mode
@@ -173,8 +174,6 @@ Official build based on `pschatzmann/websvn` image. 🐳 [Docker official image 
 
 #### Default Listened Ports
 * `8086` WebUI
-
-
 
 
 

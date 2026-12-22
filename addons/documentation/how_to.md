@@ -100,31 +100,33 @@ Note that this file is used by both MariaDB and MySQL clients.\
   * Pass the new port to the environment dashboard (`html/index.php`) in the `x-dashboard-env` block of `docker-compose.yml`, so it lists it. Name the port after the PHP version (e.g. `86` for PHP 8.6), the dashboard deduces the version and the container (`php86`) from it.\
   * Add the new php version in the Chrome extension if using it.\
 
+PHP 8.6 uses a dedicated extension-installer path in `build/php`, with Xdebug 3.6.0alpha1, APCu 5.2.0 and an IMAP release compatible with PHP 8.6. Keep these versions in sync with the service's build arguments and installer command.
+
 ```yaml
-  php85:
+  php86:
     <<: *default-php
-    container_name: php8.5
+    container_name: php8.6
     build:
       <<: *default-php-build
       args:
-        IMAGE: php:8.5-fpm
-        XDEBUG_VERSION: 3.4.1
+        IMAGE: php:8.6-fpm-bookworm
+        XDEBUG_VERSION: 3.6.0alpha1
 ```
 
 ```yaml
    nginx:
       image: nginx:alpine
       ports:
-         - "85:85"
+         - "86:86"
       ...
 ```
 
 And only if you wish to have a specific port for this version, modify Nginx or Apache virtual hosts configuration.
 
 ```apacheconf
-# PHP 8.5
+# PHP 8.6
 server {
-listen 85;
+listen 86;
 server_name localhost;
 root /var/www/html/;
 index index.php index.html index.htm;
@@ -134,7 +136,7 @@ index index.php index.html index.htm;
     }
 
     location ~ ^(.+.\.php)(/|$) {
-        fastcgi_pass php85:9000;
+        fastcgi_pass php86:9000;
         fastcgi_split_path_info ^(.+\.php)(/.*)$;
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;

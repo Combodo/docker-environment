@@ -29,7 +29,13 @@ RUN apt-get update && apt-get install mariadb-client graphviz -y
 
 # Install php extensions
 COPY --from=ghcr.io/mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
-RUN install-php-extensions gd xdebug apcu imap mysqli soap zip ldap
+COPY --from=ghcr.io/mlocati/install-php-extensions:latest /usr/bin/install-php-extensions /usr/local/bin/install-php-extensions-ipe
+RUN if [ "$(php -r 'echo PHP_MAJOR_VERSION . PHP_MINOR_VERSION;')" = "86" ]; then \
+      install-php-extensions-ipe --unsupported-extensions=force \
+        gd "xdebug:${XDEBUG_VERSION}" apcu:5.2.0 sirlouen/imap:1.1.2 mysqli soap zip ldap; \
+    else \
+      install-php-extensions gd xdebug apcu imap mysqli soap zip ldap; \
+    fi
 
 # Install Composer
 RUN install-php-extensions @composer-2
